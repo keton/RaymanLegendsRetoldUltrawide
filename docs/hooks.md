@@ -7,7 +7,7 @@ already imports `dinput8.dll`, so the DLL loads at process start and forwards
 Two builds:
 
 - `-DDUMP_BUILD=0` release: baked rules, no page dumps, short log.
-- `-DDUMP_BUILD=1` debug: rules from `dinput8_patches\rules`, page dumps, long log.
+- `-DDUMP_BUILD=1` debug: rules from `rules\` next to the DLL, page dumps, long log.
 
 ## Active hook: engine zstd wrapper
 

@@ -118,7 +118,7 @@ replace=<base64 of the bytes to write>
 - Repo source: `rules/*.rule`.
 - Release build bakes them via `tools/bake_rules.py` into
   `src/rules_baked.h`; the debug build loads
-  `dinput8_patches\rules\*.rule` next to the DLL.
+  `rules\*.rule` next to the DLL.
 - Detailed format notes: `rules/README.md`.
 
 ## Locating a new widget record

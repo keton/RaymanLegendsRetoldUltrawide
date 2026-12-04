@@ -8,7 +8,7 @@ universal aspect-ratio fix applied in memory. No game files are changed.
 | file | rules | dumps | log |
 |---|---|---|---|
 | `bin/dinput8.dll` | baked from `rules/*.rule` | none | short |
-| `bin/dinput8_debug.dll` | `dinput8_patches\rules\*.rule` | `dumps/json`, `dumps/bin`, `dumps/patched` | detailed |
+| `bin/dinput8_debug.dll` | `rules\*.rule` | `dumps/json`, `dumps/bin`, `dumps/patched` | detailed |
 
 `./build.sh` builds both, bakes the release rules, and runs
 `tools/test_c_rule.sh` and `tools/test_exe_patch.sh` under Wine.
@@ -107,7 +107,7 @@ build needs no rules folder and does not modify the exe; remove the DLL to
 restore the game.
 
 For the debug build, copy `bin/dinput8_debug.dll` as `dinput8.dll` and put the
-rules in `dinput8_patches\rules\`.
+rules in `rules\`.
 
 ## Limitations
 

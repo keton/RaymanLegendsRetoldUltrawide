@@ -2,7 +2,7 @@
 
 void __main(void) {}
 
-// Reads a synthetic page and applies dinput8_patches/rules/*.rule.
+// Reads a synthetic page and applies rules/*.rule.
 // Run by tools/test_c_rule.sh after every build.
 int main(void) {
     g_self = GetModuleHandleW(0);

@@ -2,7 +2,7 @@
 //
 // Two builds:
 //   -DDUMP_BUILD=0  release: baked rules, no page dumps, short log.
-//   -DDUMP_BUILD=1  debug:   rules from dinput8_patches\rules, page dumps.
+//   -DDUMP_BUILD=1  debug:   rules from .\rules next to the DLL, page dumps.
 //
 // The patch runs at the engine's zstd decompressor, after it writes the
 // decompressed page and before the loader consumes it.
@@ -271,7 +271,7 @@ static void load_rules(void) {
     WCHAR* dir = path + n;
     while (dir > path && dir[-1] != '/' && dir[-1] != (WCHAR)0x5c) dir--;
     WCHAR* q = dir;
-    const char* sub = "dinput8_patches\\rules\\*.rule";
+    const char* sub = "rules\\*.rule";
     for (int i = 0; sub[i]; i++) *q++ = (WCHAR)sub[i];
     *q = 0;
     WIN32_FIND_DATAW fd;
@@ -281,7 +281,7 @@ static void load_rules(void) {
         if (fd.cFileName[0] == '.') continue;
         WCHAR file[300]; WCHAR* p = file;
         for (WCHAR* s = path; s < dir; s++) *p++ = *s;
-        const char* base = "dinput8_patches\\rules\\";
+        const char* base = "rules\\";
         for (int i = 0; base[i]; i++) *p++ = (WCHAR)base[i];
         for (int i = 0; fd.cFileName[i] && i < 200; i++) *p++ = fd.cFileName[i];
         *p = 0;

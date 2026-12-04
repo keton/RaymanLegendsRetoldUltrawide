@@ -3,9 +3,9 @@ set -eu
 cd "$(dirname "$0")/.."
 T=$(mktemp -d)
 trap 'rm -rf "$T"' EXIT
-mkdir -p "$T/dinput8_patches/rules"
+mkdir -p "$T/rules"
 printf 'TOKEN\r\nTOKEN\r\n' > "$T/page.json"
-cat > "$T/dinput8_patches/rules/test.rule" <<'EOF'
+cat > "$T/rules/test.rule" <<'EOF'
 # test rule: TOKEN -> PATCH
 find=VE9LRU4=
 replace=UEFUQ0g=

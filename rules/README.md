@@ -13,7 +13,7 @@ replace=<base64 of the bytes to write>
 - `find` and `replace` must decode to the same nonzero length.
 - Every occurrence on a page is replaced.
 - Lines starting with `#` and blank lines are ignored.
-- The debug DLL loads `dinput8_patches\rules\*.rule` next to the DLL.
+- The debug DLL loads `rules\*.rule` next to the DLL.
 - The release DLL bakes these files at build time via `tools/bake_rules.py`
   into `src/rules_baked.h`; it does not read the folder.
 
