@@ -1,0 +1,123 @@
+# Hooks
+
+Current source: `src/dinput8_proxy.c`. It is a `dinput8.dll` proxy: the game
+already imports `dinput8.dll`, so the DLL loads at process start and forwards
+`DirectInput8Create` to `%SystemRoot%\system32\dinput8.dll`.
+
+Two builds:
+
+- `-DDUMP_BUILD=0` release: baked rules, no page dumps, short log.
+- `-DDUMP_BUILD=1` debug: rules from `dinput8_patches\rules`, page dumps, long log.
+
+## Active hook: engine zstd wrapper
+
+The patch only needs one hook. It runs after the engine decompresses an asset
+page and before the loader/parser consumes the page.
+
+| item | value |
+|---|---|
+| exe | `RaymanLegendsRetold_steam.exe` (Steam build, 446,763,512 B) |
+| base | `GetModuleHandleW(0)` captured in `DllMain` |
+| hook RVA | `0x31d380` |
+| expected prologue | `41 57 41 56 41 54 56 57 55 53 48 83 ec 40` |
+| direct callers seen | `+0x46c8e4` (bulk), `+0x2b26a0` |
+| decompression worker | `+0x46c750` |
+
+The wrapper is called with:
+
+```
+rcx = src (compressed page), edx = srcSize
+r8  = dst (decompressed page), r9d = dstSize
+stack args 5..7 as passed by the caller
+```
+
+It decompresses into `dst`; the hook calls the original through a trampoline,
+edits `dst` in place, and returns the original result. The page buffer is the
+worker's freshly allocated destination (`[rsi+0x18]` in the worker), not a
+scratch copy.
+
+### Codec routing in `+0x46c750`
+
+The worker selects a decompressor from the codec byte:
+
+| codec | path |
+|---|---|
+| `1` | async/gpu attempt via vtable `[global 0x1486e0880]+0x18`; CPU fallback `0x1402fe960` |
+| `0x13` (19) | direct CPU zstd wrapper `0x31d380` — the SDPX/PHXS pages |
+| `0x14` (20) | `0x31d4b0` |
+| `3` | `0x31d520` |
+
+The HUD pages observed so far are codec `0x13` and arrive through
+`+0x46c8e4`. The async codec-`1` path is not the one being patched; do not
+assume the renderer uses it for these pages.
+
+### Install mechanics
+
+`install_one` copies the 14 prologue bytes to a `VirtualAlloc` trampoline and
+appends `mov rax, target+14; jmp rax`. The target is overwritten with
+`mov rax, HookZstd; jmp rax` plus NOP padding. `VirtualProtect` +
+`FlushInstructionCache` are used. The hook calls the trampoline with the
+original arguments.
+
+### Failure mode
+
+`install_zstd_hook` compares the 14 prologue bytes. Any mismatch logs
+`hook: zstd SKIP (unsupported exe build)` and installs nothing; the game runs
+unpatched. This is deliberate: a game update must re-verify the site.
+
+## Supporting the next game patch
+
+1. Check the exe size and SHA-256 against `README.md`. The universal and
+   `hudcanvas` aspect variants differ only at aspect-constant sites, not at
+   `0x31d380`, so the hook RVA stays valid across those variants.
+2. If the exe changed, find the function at the old RVA. If the 14-byte
+   prologue is gone, search `.tls`/`.trace` for the prologue, or for the
+   wrapper call pattern: a caller that sets `rcx=src`, `edx=srcSize`,
+   `r8=dst`, `r9d=dstSize` and calls the decompressor; the wrapper itself
+   calls the zstd decode with `(ctx, dst, dstCap, src, srcSize)`.
+3. Update the target RVA and the `e[14]` prologue in
+   `install_zstd_hook`. Keep the 14-byte copy length and the trampoline
+   shape; the prologue ends before the first branch.
+4. Rebuild the debug DLL and confirm `hook: zstd ok` in `dinput8_log.txt`.
+5. Confirm the page path: `dumps/json` must contain the SDPX page, and the
+   log must show `SDPX page=... json=... tail=...`.
+6. Re-generate rules from the new dump (see `file_formats.md`); the byte
+   anchors move with the baked graph, the rule format does not.
+
+## What is not hooked anymore
+
+Earlier recon stages installed extra hooks. They are removed from the source
+and are not part of the release. Keep them out unless a new investigation
+needs them, and then gate them under `DUMP_BUILD` with bounded logging.
+
+| purpose | RVA | note |
+|---|---|---|
+| page function | `0x2b2570` | logged page src/dst size + codec |
+| `ReadData` | `0x2b2740` | logged ctx/caller |
+| VFS availability | `0xa3f8c20` | virtual path probe |
+| VFS open | `0xa3d2cd0` | virtual path open |
+| asset dispatcher | `0xa410ae0` | asset-loader path |
+| IAT slots | `0x1a6d3b70`+ | CreateFileW/A, ReadFile, mappings, attributes, find |
+
+The IAT hooks were used to map the SDF/DirectStorage path. The active patch
+does not need file I/O hooks; dumps and rules use direct Win32 calls.
+
+## Patching semantics
+
+- Rules are literal byte find/replace on the decompressed page, same length,
+  all occurrences.
+- Same length is required: the page size, SDPX `jsonSize`, and `tailSize` are
+  fixed. To change a longer/shorter text token, compensate with JSON
+  whitespace; for baked binary fields, only fixed-width fields are safe.
+- A match spanning two decompressed pages is not seen. Split snippets per page.
+- The hook runs on every zstd decompression. A fresh page buffer is patched
+  each time; an already-patched buffer simply stops matching the find bytes.
+
+## Logging
+
+- Release: header, hook result, rules list, first match per rule, summary.
+  Target is about 10 lines per run.
+- Debug: adds one `SDPX` line per SDPX page, one `PATCH` line per matching
+  page, and a `dumps: json/bins/patched` summary.
+- `dumps/json` holds JSON-looking pages, `dumps/bin` holds non-JSON pages that
+  name a HUD asset, `dumps/patched` holds post-patch pages.

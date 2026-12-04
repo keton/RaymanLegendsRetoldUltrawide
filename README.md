@@ -7,7 +7,7 @@ files are changed.
 
 | file | rules | dumps | log |
 |---|---|---|---|
-| `bin/dinput8.dll` | baked from `patches/rules/*.rule` | none | short |
+| `bin/dinput8.dll` | baked from `rules/*.rule` | none | short |
 | `bin/dinput8_debug.dll` | `dinput8_patches\rules\*.rule` | `dumps/json`, `dumps/bin`, `dumps/patched` | detailed |
 
 `./build.sh` builds both, bakes the release rules, and runs
@@ -53,7 +53,7 @@ replace=<base64>
 
 Same decoded length; every occurrence replaced. The debug build reads the
 folder. The release build embeds the same files as byte arrays at build time.
-See `patches/rules/README.md`.
+See `rules/README.md`.
 
 ## Generating a rule
 

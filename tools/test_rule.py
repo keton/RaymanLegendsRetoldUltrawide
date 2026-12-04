@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Test text .rule files against a dumped decompressed page.
 
-Usage: test_rule.py --page dumps/json/page_62319_<hash> [--rules-dir patches/rules]
+Usage: test_rule.py --page dumps/json/page_62319_<hash> [--rules-dir rules]
 """
 import argparse
 import base64
@@ -29,7 +29,7 @@ def load_rules(directory: str):
 def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--page", required=True)
-    ap.add_argument("--rules-dir", default="patches/rules")
+    ap.add_argument("--rules-dir", default="rules")
     ap.add_argument("--apply", action="store_true")
     ap.add_argument("--out")
     args = ap.parse_args()

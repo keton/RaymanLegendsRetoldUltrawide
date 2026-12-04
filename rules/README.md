@@ -24,5 +24,5 @@ floats. Use the transform as the anchor, as the installed onboarding rules do.
 Validate a rule against a dump before using it:
 
 ```
-python3 tools/test_rule.py --page <dump> --rules-dir patches/rules --apply
+python3 tools/test_rule.py --page <dump> --rules-dir rules --apply
 ```
