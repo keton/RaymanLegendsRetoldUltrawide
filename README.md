@@ -5,6 +5,12 @@ in memory plus runtime byte patches for the HUD prompts. The prompt scale is
 currently tuned for 32:9; see the known issue below. No game files are
 changed.
 
+## AI disclosure
+
+Reverse engineered and coded by AI. All insights about game asset formats, what to patch, how and where come from project's author.
+
+So far play tested on Steam build 26720422 in Linux/Proton environment.
+
 ## Builds
 
 | file | rules | dumps | log |
@@ -14,6 +20,15 @@ changed.
 
 `./build.sh` builds both, bakes the release rules, and runs
 `tools/test_c_rule.sh` and `tools/test_exe_patch.sh` under Wine.
+
+## Install
+
+Copy `bin/dinput8.dll` next to `RaymanLegendsRetold_steam.exe`. The release
+build needs no rules folder and does not modify the exe; remove the DLL to
+restore the game.
+
+For the debug build, copy `bin/dinput8_debug.dll` as `dinput8.dll` and put the
+rules in `rules\`.
 
 ## What the runtime loads
 
@@ -116,15 +131,6 @@ matched 3/3 rules
 
 Debug adds per-site `exe site ...` lines, `SDPX ...` lines, a `PATCH ...` line
 for every matching page, and a `dumps: json=... bin=... patched=...` summary.
-
-## Install
-
-Copy `bin/dinput8.dll` next to `RaymanLegendsRetold_steam.exe`. The release
-build needs no rules folder and does not modify the exe; remove the DLL to
-restore the game.
-
-For the debug build, copy `bin/dinput8_debug.dll` as `dinput8.dll` and put the
-rules in `rules\`.
 
 ## Limitations
 
