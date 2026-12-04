@@ -1,7 +1,8 @@
-# Rayman Legends Retold HUD Patcher
+# Rayman Legends Retold Ultrawide Fix
 
-Runtime byte patches on the engine's decompressed Snowdrop pages, plus the
-universal aspect-ratio fix applied in memory. No game files are changed.
+One `dinput8.dll` for ultrawide play: the universal aspect-ratio fix applied
+in memory plus runtime byte patches for the HUD prompts at 21:9 and 32:9. No
+game files are changed.
 
 ## Builds
 
@@ -85,7 +86,7 @@ See `rules/README.md`.
 Release (`dinput8_log.txt`, truncated each run):
 
 ```
-Rayman HUD Patcher 1.0 release
+Rayman Legends Retold Ultrawide Fix 1.0 release
 hook: zstd ok
 exe: aspect ok
 rules: 3 baked

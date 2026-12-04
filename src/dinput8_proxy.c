@@ -1,4 +1,4 @@
-// dinput8.dll proxy for Rayman Legends Retold HUD byte patches.
+// Rayman Legends Retold Ultrawide Fix: dinput8.dll proxy.
 //
 // Two builds:
 //   -DDUMP_BUILD=0  release: baked rules, no page dumps, short log.
@@ -646,7 +646,7 @@ BOOL __stdcall DllMain(HINSTANCE self, DWORD reason, LPVOID reserved) {
     }
     if (g_log) {
         char line[96]; char* q = line;
-        q = pstr(q, "Rayman HUD Patcher 1.0 ");
+        q = pstr(q, "Rayman Legends Retold Ultrawide Fix 1.0 ");
 #if DUMP_BUILD
         q = pstr(q, "debug");
 #else
