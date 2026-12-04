@@ -11,7 +11,8 @@ if [ -e /usr/x86_64-w64-mingw32/sys-root/mingw/lib/libkernel32.a ]; then
 fi
 build() {
   clang --target=x86_64-w64-windows-gnu -shared -nostdlib -O2 \
-    -fno-stack-protector -fno-builtin -Wl,--entry,DllMain -Isrc \
+    -fno-stack-protector -fno-builtin -mno-stack-arg-probe \
+    -Wl,--entry,DllMain -Isrc \
     -DDEBUG_BUILD="$1" -DAPP_VERSION="\"$APP_VERSION\"" \
     -o "$2" src/dinput8_proxy.c \
     -L"$MINGW_LIB" -lkernel32
