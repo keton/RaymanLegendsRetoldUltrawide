@@ -1,7 +1,7 @@
 # Rayman Legends Retold HUD Patcher
 
-Runtime byte patches on the engine's decompressed Snowdrop pages. No game
-files are changed.
+Runtime byte patches on the engine's decompressed Snowdrop pages, plus the
+universal aspect-ratio fix applied in memory. No game files are changed.
 
 ## Builds
 
@@ -11,7 +11,7 @@ files are changed.
 | `bin/dinput8_debug.dll` | `dinput8_patches\rules\*.rule` | `dumps/json`, `dumps/bin`, `dumps/patched` | detailed |
 
 `./build.sh` builds both, bakes the release rules, and runs
-`tools/test_c_rule.sh` under Wine.
+`tools/test_c_rule.sh` and `tools/test_exe_patch.sh` under Wine.
 
 ## What the runtime loads
 
@@ -39,6 +39,21 @@ At load it verifies the engine's zstd prologue at RVA `0x31d380`, installs an
 inline hook, and on every decompressed page replaces matching bytes in the
 destination buffer before returning it to the loader. A different exe build
 logs `hook: zstd SKIP` and leaves the game unpatched.
+
+## Aspect fix
+
+The DLL also applies the universal projection fix from `source/patchdata.go`
+in memory. `src/exe_aspect_patches.h` holds the five file offsets and the
+before/after bytes for the five sites (three calls/jumps, two code caves).
+The patcher maps them through the PE section table, preflights every site,
+and writes only original to universal. It runs in `DllMain`, with one retry
+on the first zstd call.
+
+The exe file is not modified. If the game is already patched (universal or the
+local `hudcanvas` variant), the DLL logs `exe: aspect already patched` and
+leaves it alone. An unknown build logs `exe: aspect skipped` and runs
+unpatched. See `docs/exe_patches.md` for the table, hashes, and update steps.
+The Go exe patcher remains an optional fallback.
 
 ## Rule format
 
@@ -72,6 +87,7 @@ Release (`dinput8_log.txt`, truncated each run):
 ```
 Rayman HUD Patcher 1.0 release
 hook: zstd ok
+exe: aspect ok
 rules: 3 baked
   [0] baked_onboarding_generic_scale
   [1] baked_onboarding_move_scale
@@ -81,13 +97,14 @@ match: [0] baked_onboarding_generic_scale page=f756a24462df5e4e hits=1 off=57319
 matched 3/3 rules
 ```
 
-Debug adds `SDPX ...` lines, a `PATCH ...` line for every matching page, and a
-`dumps: json=... bin=... patched=...` summary.
+Debug adds per-site `exe site ...` lines, `SDPX ...` lines, a `PATCH ...` line
+for every matching page, and a `dumps: json=... bin=... patched=...` summary.
 
 ## Install
 
 Copy `bin/dinput8.dll` next to `RaymanLegendsRetold_steam.exe`. The release
-build needs no rules folder. Remove the DLL to restore the game.
+build needs no rules folder and does not modify the exe; remove the DLL to
+restore the game.
 
 For the debug build, copy `bin/dinput8_debug.dll` as `dinput8.dll` and put the
 rules in `dinput8_patches\rules\`.
@@ -96,5 +113,7 @@ rules in `dinput8_patches\rules\`.
 
 - Same page length: the replacement must keep the decompressed page size.
 - A match spanning two decompressed pages is not seen.
-- Rules and hook RVAs are tied to the supported exe build; regenerate or
-  re-verify after a game update.
+- Rules, hook RVAs, and the exe aspect table are tied to the supported exe
+  build; regenerate or re-verify after a game update.
+- The local `hudcanvas` exe has one extra HUD constant patch not in
+  `source/patchdata.go`; the DLL leaves it alone.

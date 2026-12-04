@@ -54,6 +54,7 @@ __declspec(dllimport) BOOL __stdcall FindClose(HANDLE);
 #if !DUMP_BUILD
 #include "rules_baked.h"
 #endif
+#include "exe_aspect_patches.h"
 
 static char* g_game;
 static HANDLE g_log;
@@ -61,6 +62,9 @@ static HMODULE g_self;
 static volatile long g_lock;
 static int g_zstd_hooked;
 static void* g_zstd_tramp;
+static int g_exe_patch_ok;
+static int g_exe_patch_tries;
+static volatile long g_exe_lock;
 
 static char* pstr(char* p, const char* s) { while (*s) *p++ = *s++; return p; }
 static char* phex(char* p, QWORD v) {
@@ -127,6 +131,12 @@ static void mem_copy(void* dst, const void* src, unsigned int n) {
     unsigned char* d = (unsigned char*)dst;
     const unsigned char* s = (const unsigned char*)src;
     for (unsigned int i = 0; i < n; i++) d[i] = s[i];
+}
+static int mem_eq(const void* a, const void* b, unsigned int n) {
+    const unsigned char* x = (const unsigned char*)a;
+    const unsigned char* y = (const unsigned char*)b;
+    for (unsigned int i = 0; i < n; i++) if (x[i] != y[i]) return 0;
+    return 1;
 }
 static unsigned char* mem_find(const unsigned char* p, unsigned int n, const unsigned char* s, unsigned int m) {
     if (!m || n < m) return 0;
@@ -419,10 +429,123 @@ static void apply_rules(unsigned char* page, unsigned int n) {
 #endif
 }
 
+// The exe table mirrors source/patchdata.go and uses file offsets. Map each
+// one through the mapped PE section table so a changed section layout does
+// not silently point at the wrong bytes.
+static unsigned int file_off_to_rva(unsigned int off) {
+    unsigned char* base = (unsigned char*)g_game;
+    if (!base || *(unsigned short*)base != 0x5a4d) return 0;
+    unsigned int pe = *(unsigned int*)(base + 0x3c);
+    if (*(unsigned int*)(base + pe) != 0x00004550u) return 0;
+    unsigned short nsec = *(unsigned short*)(base + pe + 6);
+    unsigned short opt = *(unsigned short*)(base + pe + 20);
+    unsigned char* sec = base + pe + 24 + opt;
+    for (unsigned int i = 0; i < nsec; i++, sec += 40) {
+        unsigned int rawsize = *(unsigned int*)(sec + 16);
+        unsigned int rawptr = *(unsigned int*)(sec + 20);
+        unsigned int vaddr = *(unsigned int*)(sec + 12);
+        if (off >= rawptr && off < rawptr + rawsize)
+            return vaddr + (off - rawptr);
+    }
+    return 0;
+}
+
+#if DUMP_BUILD
+static void log_exe_sites(unsigned int* rvas) {
+    for (unsigned int i = 0; i < EXE_ASPECT_PATCH_COUNT; i++) {
+        const ExeAspectPatch* p = &g_exe_aspect_patches[i];
+        char line[160]; char* q = line;
+        q = pstr(q, "exe site "); q = pstr(q, p->name);
+        q = pstr(q, " off="); q = phex(q, p->file_offset);
+        q = pstr(q, " rva="); q = phex(q, rvas[i]);
+        if (!rvas[i]) q = pstr(q, " map-fail");
+        else {
+            unsigned char* va = (unsigned char*)g_game + rvas[i];
+            if (mem_eq(va, p->after, p->n)) q = pstr(q, " after");
+            else if (mem_eq(va, p->before, p->n)) q = pstr(q, " before");
+            else q = pstr(q, " unknown");
+        }
+        *q++ = '\r'; *q++ = '\n';
+        log_write(line, (DWORD)(q - line));
+    }
+}
+#endif
+
+// Preflight every site before writing anything. States: before, after,
+// unknown. Unknown means a different exe build or a partial patch; leave the
+// image alone and let the original code run.
+static int apply_exe_patches(void) {
+    unsigned char* va[EXE_ASPECT_PATCH_COUNT];
+    unsigned int rvas[EXE_ASPECT_PATCH_COUNT];
+    int any_before = 0;
+    int unknown = 0;
+    for (unsigned int i = 0; i < EXE_ASPECT_PATCH_COUNT; i++) {
+        const ExeAspectPatch* p = &g_exe_aspect_patches[i];
+        rvas[i] = file_off_to_rva(p->file_offset);
+        va[i] = rvas[i] ? (unsigned char*)g_game + rvas[i] : 0;
+        if (!va[i]) { unknown = 1; continue; }
+        if (mem_eq(va[i], p->after, p->n)) continue;
+        if (mem_eq(va[i], p->before, p->n)) { any_before = 1; continue; }
+        unknown = 1;
+    }
+#if DUMP_BUILD
+    log_exe_sites(rvas);
+#endif
+    if (unknown) {
+        log_text("exe: aspect skipped (unknown build)");
+        return 0;
+    }
+    if (!any_before) {
+        log_text("exe: aspect already patched");
+        return 1;
+    }
+    DWORD old[EXE_ASPECT_PATCH_COUNT];
+    for (unsigned int i = 0; i < EXE_ASPECT_PATCH_COUNT; i++) old[i] = 0;
+    for (unsigned int i = 0; i < EXE_ASPECT_PATCH_COUNT; i++) {
+        const ExeAspectPatch* p = &g_exe_aspect_patches[i];
+        if (!mem_eq(va[i], p->before, p->n)) continue;
+        if (!VirtualProtect(va[i], p->n, PAGE_EXECUTE_READWRITE, &old[i])) {
+            for (unsigned int j = 0; j < i; j++) {
+                if (!old[j]) continue;
+                DWORD o = 0;
+                VirtualProtect(va[j], g_exe_aspect_patches[j].n, old[j], &o);
+            }
+            log_text("exe: aspect skipped (protect)");
+            return 0;
+        }
+    }
+    for (unsigned int i = 0; i < EXE_ASPECT_PATCH_COUNT; i++) {
+        const ExeAspectPatch* p = &g_exe_aspect_patches[i];
+        if (!mem_eq(va[i], p->before, p->n)) continue;
+        mem_copy(va[i], p->after, p->n);
+        FlushInstructionCache(GetCurrentProcess(), va[i], p->n);
+    }
+    for (unsigned int i = 0; i < EXE_ASPECT_PATCH_COUNT; i++) {
+        if (!old[i]) continue;
+        DWORD o = 0;
+        VirtualProtect(va[i], g_exe_aspect_patches[i].n, old[i], &o);
+    }
+    log_text("exe: aspect ok");
+    return 1;
+}
+
+// DllMain runs before the exe entry. Retry once on the first zstd call in
+// case a packer decrypted or copied the code after DllMain.
+static void ensure_exe_patches(void) {
+    if (g_exe_patch_ok || g_exe_patch_tries >= 2) return;
+    while (__atomic_exchange_n(&g_exe_lock, 1, __ATOMIC_ACQUIRE)) { }
+    if (!g_exe_patch_ok && g_exe_patch_tries < 2) {
+        g_exe_patch_tries++;
+        g_exe_patch_ok = apply_exe_patches();
+    }
+    __atomic_store_n(&g_exe_lock, 0, __ATOMIC_RELEASE);
+}
+
 typedef long long (__stdcall *zstd_fn_t)(void*, unsigned int, void*, unsigned int, void*, void*, void*);
 
 static long long __stdcall HookZstd(void* src, unsigned int srcSize, void* dst, unsigned int dstSize,
                                     void* o1, void* o2, void* o3) {
+    if (!g_exe_patch_ok) ensure_exe_patches();
     long long r = ((zstd_fn_t)g_zstd_tramp)(src, srcSize, dst, dstSize, o1, o2, o3);
 #if DUMP_BUILD
     if (dst && dstSize) dump_debug_page((const unsigned char*)dst, dstSize);
@@ -533,6 +656,7 @@ BOOL __stdcall DllMain(HINSTANCE self, DWORD reason, LPVOID reserved) {
         log_write(line, (DWORD)(q - line));
     }
     install_zstd_hook();
+    ensure_exe_patches();
     load_rules();
     return 1;
 }
