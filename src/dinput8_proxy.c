@@ -1,8 +1,8 @@
 // Rayman Legends Retold Ultrawide Fix: dinput8.dll proxy.
 //
 // Two builds:
-//   -DDUMP_BUILD=0  release: baked rules, no page dumps, short log.
-//   -DDUMP_BUILD=1  debug:   rules from .\rules next to the DLL, page dumps.
+//   -DDEBUG_BUILD=0  release: baked rules, no page dumps, short log.
+//   -DDEBUG_BUILD=1  debug:   rules from .\rules next to the DLL, page dumps.
 //
 // The patch runs at the engine's zstd decompressor, after it writes the
 // decompressed page and before the loader consumes it.
@@ -29,13 +29,13 @@ typedef long HRESULT;
 #define PAGE_EXECUTE_READWRITE 0x40u
 #define DLL_PROCESS_ATTACH 1u
 
-#ifndef DUMP_BUILD
-#define DUMP_BUILD 0
+#ifndef DEBUG_BUILD
+#define DEBUG_BUILD 0
 #endif
 #ifndef APP_VERSION
 #define APP_VERSION "1.0"
 #endif
-#if DUMP_BUILD
+#if DEBUG_BUILD
 #define BUILD_KIND "debug"
 #else
 #define BUILD_KIND "release"
@@ -63,7 +63,7 @@ __declspec(dllimport) HANDLE __stdcall FindFirstFileW(const WCHAR*, void*);
 __declspec(dllimport) BOOL __stdcall FindNextFileW(HANDLE, void*);
 __declspec(dllimport) BOOL __stdcall FindClose(HANDLE);
 
-#if !DUMP_BUILD
+#if !DEBUG_BUILD
 #include "rules_baked.h"
 #endif
 #include "exe_aspect_patches.h"
@@ -173,7 +173,7 @@ static int g_rules_loaded;
 static unsigned char g_rule_matched[MAX_RULES];
 static int g_matched_total;
 
-#if DUMP_BUILD
+#if DEBUG_BUILD
 static int g_dump_json, g_dump_bin, g_dump_patched;
 
 typedef struct {
@@ -276,7 +276,7 @@ static void log_rules(const char* source) {
 static void load_rules(void) {
     if (g_rules_loaded) return;
     g_rules_loaded = 1;
-#if DUMP_BUILD
+#if DEBUG_BUILD
     WCHAR path[300];
     DWORD n = GetModuleFileNameW(g_self, path, 300);
     if (!n || n >= 250) { log_rules("folder (dll path)"); return; }
@@ -318,7 +318,7 @@ static void load_rules(void) {
 #endif
 }
 
-#if DUMP_BUILD
+#if DEBUG_BUILD
 static int has_text(const unsigned char* p, unsigned int n, const char* s) {
     unsigned int m = str_len(s);
     if (!m || n < m) return 0;
@@ -411,7 +411,7 @@ static void apply_rules(unsigned char* page, unsigned int n) {
         }
         if (!hits) continue;
         total += hits;
-#if DUMP_BUILD
+#if DEBUG_BUILD
         char line[224]; char* q = line;
         q = pstr(q, "PATCH page="); q = phex(q, h);
         q = pstr(q, " rule="); q = pdec(q, i);
@@ -424,7 +424,7 @@ static void apply_rules(unsigned char* page, unsigned int n) {
         if (!g_rule_matched[i]) {
             g_rule_matched[i] = 1;
             g_matched_total++;
-#if !DUMP_BUILD
+#if !DEBUG_BUILD
             char line[192]; char* q = line;
             q = pstr(q, "match: ["); q = pdec(q, i); q = pstr(q, "] ");
             q = pstr(q, r->name);
@@ -436,7 +436,7 @@ static void apply_rules(unsigned char* page, unsigned int n) {
 #endif
         }
     }
-#if DUMP_BUILD
+#if DEBUG_BUILD
     if (total) dump_patched_page(page, n);
 #endif
 }
@@ -462,7 +462,7 @@ static unsigned int file_off_to_rva(unsigned int off) {
     return 0;
 }
 
-#if DUMP_BUILD
+#if DEBUG_BUILD
 static void log_exe_sites(unsigned int* rvas) {
     for (unsigned int i = 0; i < EXE_ASPECT_PATCH_COUNT; i++) {
         const ExeAspectPatch* p = &g_exe_aspect_patches[i];
@@ -500,7 +500,7 @@ static int apply_exe_patches(void) {
         if (mem_eq(va[i], p->before, p->n)) { any_before = 1; continue; }
         unknown = 1;
     }
-#if DUMP_BUILD
+#if DEBUG_BUILD
     log_exe_sites(rvas);
 #endif
     if (unknown) {
@@ -559,7 +559,7 @@ static long long __stdcall HookZstd(void* src, unsigned int srcSize, void* dst, 
                                     void* o1, void* o2, void* o3) {
     if (!g_exe_patch_ok) ensure_exe_patches();
     long long r = ((zstd_fn_t)g_zstd_tramp)(src, srcSize, dst, dstSize, o1, o2, o3);
-#if DUMP_BUILD
+#if DEBUG_BUILD
     if (dst && dstSize) dump_debug_page((const unsigned char*)dst, dstSize);
 #endif
     if (dst && dstSize) apply_rules((unsigned char*)dst, dstSize);
@@ -627,7 +627,7 @@ BOOL __stdcall DllMain(HINSTANCE self, DWORD reason, LPVOID reserved) {
     (void)reserved;
     if (reason == 0) {
         char line[128]; char* q = line;
-#if DUMP_BUILD
+#if DEBUG_BUILD
         q = pstr(q, "dumps: json="); q = pdec(q, g_dump_json);
         q = pstr(q, " bin="); q = pdec(q, g_dump_bin);
         q = pstr(q, " patched="); q = pdec(q, g_dump_patched);

@@ -6,8 +6,8 @@ already imports `dinput8.dll`, so the DLL loads at process start and forwards
 
 Two builds:
 
-- `-DDUMP_BUILD=0` release: baked rules, no page dumps, short log.
-- `-DDUMP_BUILD=1` debug: rules from `rules\` next to the DLL, page dumps, long log.
+- `-DDEBUG_BUILD=0` release: baked rules, no page dumps, short log.
+- `-DDEBUG_BUILD=1` debug: rules from `rules\` next to the DLL, page dumps, long log.
 
 ## Active hook: engine zstd wrapper
 
@@ -88,7 +88,7 @@ unpatched. This is deliberate: a game update must re-verify the site.
 
 Earlier recon stages installed extra hooks. They are removed from the source
 and are not part of the release. Keep them out unless a new investigation
-needs them, and then gate them under `DUMP_BUILD` with bounded logging.
+needs them, and then gate them under `DEBUG_BUILD` with bounded logging.
 
 | purpose | RVA | note |
 |---|---|---|
