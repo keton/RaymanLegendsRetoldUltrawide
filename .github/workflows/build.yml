@@ -1,0 +1,77 @@
+name: Build
+
+on:
+  push:
+    branches: ["**"]
+    tags: ["v*.*"]
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends clang mingw-w64 python3 zip wine64 || \
+            sudo apt-get install -y --no-install-recommends clang mingw-w64 python3 zip wine
+          if ! command -v wine >/dev/null 2>&1; then
+            sudo ln -sf "$(command -v wine64)" /usr/local/bin/wine
+          fi
+      - name: Validate tag
+        if: startsWith(github.ref, 'refs/tags/')
+        run: |
+          if [[ ! "${GITHUB_REF_NAME}" =~ ^v[0-9]+\.[0-9]+(\.[0-9]+)?$ ]]; then
+            echo "::error::Tag must be vX.Y or vX.Y.Z"
+            exit 1
+          fi
+      - name: Set version
+        run: |
+          if [[ "${GITHUB_REF}" == refs/tags/* ]]; then
+            echo "APP_VERSION=${GITHUB_REF_NAME}" >> "$GITHUB_ENV"
+          else
+            echo "APP_VERSION=dev-${GITHUB_SHA::7}" >> "$GITHUB_ENV"
+          fi
+      - name: Build and test
+        run: ./build.sh
+      - name: Package
+        run: |
+          mkdir -p dist
+          cp bin/dinput8.dll bin/dinput8_debug.dll dist/
+          cp -r rules dist/rules
+          (cd dist && zip -r "RaymanLegendsRetoldUltrawideFix-${APP_VERSION}.zip" \
+            dinput8.dll dinput8_debug.dll rules)
+      - uses: actions/upload-artifact@v4
+        with:
+          name: dinput8-build
+          path: dist/
+          retention-days: 90
+
+  release:
+    if: startsWith(github.ref, 'refs/tags/')
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: dinput8-build
+          path: dist
+      - uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ github.ref_name }}
+          name: ${{ github.ref_name }}
+          draft: true
+          files: |
+            dist/dinput8.dll
+            dist/dinput8_debug.dll
+            dist/*.zip
+          body: |
+            Rayman Legends Retold Ultrawide Fix ${{ github.ref_name }}.
+
+            The HUD prompt rules are a static 32:9 scale; at 21:9 the prompts
+            are smaller than intended. See the README known issue.
