@@ -5,3 +5,4 @@ dist/
 *.tmp
 src/rules_baked.h
 src/exe_aspect_patches.h
+.vscode/

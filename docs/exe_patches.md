@@ -31,7 +31,7 @@ repo now carries the standalone record; no external checkout is required.
 
 The cave bytes use relative calls and RIP-relative constants, so the patches
 are position-independent and survive ASLR. The PE mapper
-(`file_off_to_rva` in `src/dinput8_proxy.c`) converts the file offsets through
+(`file_offset_to_rva` in `src/dinput8_proxy.c`) converts the file offsets through
 the section table; nothing assumes the `.tls` delta.
 
 ## States and gating

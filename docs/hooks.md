@@ -6,8 +6,8 @@ already imports `dinput8.dll`, so the DLL loads at process start and forwards
 
 Two builds:
 
-- `-DDUMP_BUILD=0` release: baked rules, no page dumps, short log.
-- `-DDUMP_BUILD=1` debug: rules from `rules\` next to the DLL, page dumps, long log.
+- `-DDEBUG_BUILD=0` release: baked rules, no page dumps, short log.
+- `-DDEBUG_BUILD=1` debug: rules from `rules\` next to the DLL, page dumps, long log.
 
 ## Active hook: engine zstd wrapper
 
@@ -34,7 +34,10 @@ stack args 5..7 as passed by the caller
 It decompresses into `dst`; the hook calls the original through a trampoline,
 edits `dst` in place, and returns the original result. The page buffer is the
 worker's freshly allocated destination (`[rsi+0x18]` in the worker), not a
-scratch copy.
+scratch copy. `dstSize` is the destination *capacity*; the hook uses the
+returned value as the decompressed length, so dumps and rule scans never read
+the unwritten tail. The debug build logs `zstd: result=... capacity=...` for
+the first page to confirm that.
 
 ### Codec routing in `+0x46c750`
 
@@ -53,9 +56,9 @@ assume the renderer uses it for these pages.
 
 ### Install mechanics
 
-`install_one` copies the 14 prologue bytes to a `VirtualAlloc` trampoline and
+`install_trampoline_hook` copies the 14 prologue bytes to a `VirtualAlloc` trampoline and
 appends `mov rax, target+14; jmp rax`. The target is overwritten with
-`mov rax, HookZstd; jmp rax` plus NOP padding. `VirtualProtect` +
+`mov rax, zstd_hook; jmp rax` plus NOP padding. `VirtualProtect` +
 `FlushInstructionCache` are used. The hook calls the trampoline with the
 original arguments.
 
@@ -64,6 +67,10 @@ original arguments.
 `install_zstd_hook` compares the 14 prologue bytes. Any mismatch logs
 `hook: zstd SKIP (unsupported exe build)` and installs nothing; the game runs
 unpatched. This is deliberate: a game update must re-verify the site.
+
+If the prologue matches but the site cannot be made writable, the log shows
+`hook: install failed, VirtualProtect failed` and the trampoline is freed. A
+failed allocation logs `hook: install failed, VirtualAlloc failed`.
 
 ## Supporting the next game patch
 
@@ -75,7 +82,7 @@ unpatched. This is deliberate: a game update must re-verify the site.
    wrapper call pattern: a caller that sets `rcx=src`, `edx=srcSize`,
    `r8=dst`, `r9d=dstSize` and calls the decompressor; the wrapper itself
    calls the zstd decode with `(ctx, dst, dstCap, src, srcSize)`.
-3. Update the target RVA and the `e[14]` prologue in
+3. Update the target RVA and the `prologue[14]` array in
    `install_zstd_hook`. Keep the 14-byte copy length and the trampoline
    shape; the prologue ends before the first branch.
 4. Rebuild the debug DLL and confirm `hook: zstd ok` in `dinput8_log.txt`.
@@ -88,7 +95,7 @@ unpatched. This is deliberate: a game update must re-verify the site.
 
 Earlier recon stages installed extra hooks. They are removed from the source
 and are not part of the release. Keep them out unless a new investigation
-needs them, and then gate them under `DUMP_BUILD` with bounded logging.
+needs them, and then gate them under `DEBUG_BUILD` with bounded logging.
 
 | purpose | RVA | note |
 |---|---|---|

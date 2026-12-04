@@ -5,7 +5,7 @@ void __main(void) {}
 // Reads a synthetic page and applies rules/*.rule.
 // Run by tools/test_c_rule.sh after every build.
 int main(void) {
-    g_self = GetModuleHandleW(0);
+    g_self_module = GetModuleHandleW(0);
 
     HANDLE f = CreateFileW(L"page.json", GENERIC_READ, FILE_SHARE_READ, 0, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, 0);
     if (!f || f == INVALID_HANDLE_VALUE) return 2;
@@ -17,6 +17,6 @@ int main(void) {
     if (!total) return 4;
 
     apply_rules(page, total);
-    int ok = has_text(page, total, "PATCH") && !has_text(page, total, "TOKEN");
+    int ok = contains_text(page, total, "PATCH") && !contains_text(page, total, "TOKEN");
     return ok ? 0 : 1;
 }
