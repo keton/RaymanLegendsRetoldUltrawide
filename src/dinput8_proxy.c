@@ -32,6 +32,18 @@ typedef long HRESULT;
 #ifndef DUMP_BUILD
 #define DUMP_BUILD 0
 #endif
+#ifndef APP_VERSION
+#define APP_VERSION "1.0"
+#endif
+#if DUMP_BUILD
+#define BUILD_KIND "debug"
+#else
+#define BUILD_KIND "release"
+#endif
+// Keep the banner out of the mergeable string section and non-const so the
+// compiler must read the array instead of folding it back into a literal.
+char g_banner[] __attribute__((section(".rodata.banner"))) =
+    "Rayman Legends Retold Ultrawide Fix " APP_VERSION " " BUILD_KIND;
 
 __declspec(dllimport) HMODULE __stdcall GetModuleHandleW(const WCHAR*);
 __declspec(dllimport) DWORD __stdcall GetModuleFileNameW(HMODULE, WCHAR*, DWORD);
@@ -646,12 +658,7 @@ BOOL __stdcall DllMain(HINSTANCE self, DWORD reason, LPVOID reserved) {
     }
     if (g_log) {
         char line[96]; char* q = line;
-        q = pstr(q, "Rayman Legends Retold Ultrawide Fix 1.0 ");
-#if DUMP_BUILD
-        q = pstr(q, "debug");
-#else
-        q = pstr(q, "release");
-#endif
+        q = pstr(q, g_banner);
         *q++ = '\r'; *q++ = '\n';
         log_write(line, (DWORD)(q - line));
     }
