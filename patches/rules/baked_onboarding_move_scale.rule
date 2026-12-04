@@ -1,0 +1,6 @@
+# Rayman Legends Retold - PHS_HUD_OnboardingPrompt / OnboardingMove
+# Baked PHXS transform: Scale (1.000000, 1.000000, 1.000000) -> (0.500000, 0.500000, 0.500000)
+# Anchor: PHXS+0x704 in page_62319_f756a24462df5e4e (SDPX tail at 55801)
+# 32:9 HUD over-scale is 2.0; 0.5 restores the 16:9 size.
+find=YrNARBXGBEQAAAAANpfTQgAASEIAAAAAAAAAAAAAgD8AAIA/AACAPw==
+replace=YrNARBXGBEQAAAAANpfTQgAASEIAAAAAAAAAAAAAAD8AAAA/AAAAPw==
