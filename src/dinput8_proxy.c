@@ -429,9 +429,9 @@ static void apply_rules(unsigned char* page, unsigned int n) {
 #endif
 }
 
-// The exe table mirrors source/patchdata.go and uses file offsets. Map each
-// one through the mapped PE section table so a changed section layout does
-// not silently point at the wrong bytes.
+// The exe table in exe_aspect.json uses file offsets. Map each one through
+// the mapped PE section table so a changed section layout does not silently
+// point at the wrong bytes.
 static unsigned int file_off_to_rva(unsigned int off) {
     unsigned char* base = (unsigned char*)g_game;
     if (!base || *(unsigned short*)base != 0x5a4d) return 0;

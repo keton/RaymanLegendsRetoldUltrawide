@@ -42,18 +42,18 @@ logs `hook: zstd SKIP` and leaves the game unpatched.
 
 ## Aspect fix
 
-The DLL also applies the universal projection fix from `source/patchdata.go`
-in memory. `src/exe_aspect_patches.h` holds the five file offsets and the
-before/after bytes for the five sites (three calls/jumps, two code caves).
-The patcher maps them through the PE section table, preflights every site,
-and writes only original to universal. It runs in `DllMain`, with one retry
-on the first zstd call.
+The DLL also applies the universal projection fix from `exe_aspect.json` in
+memory. The JSON holds the five file offsets and the before/after bytes for
+the five sites (three calls/jumps, two code caves); `src/exe_aspect_patches.h`
+is generated from it at build time. The patcher maps the offsets through the
+PE section table, preflights every site, and writes only original to
+universal. It runs in `DllMain`, with one retry on the first zstd call.
 
 The exe file is not modified. If the game is already patched (universal or the
 local `hudcanvas` variant), the DLL logs `exe: aspect already patched` and
 leaves it alone. An unknown build logs `exe: aspect skipped` and runs
 unpatched. See `docs/exe_patches.md` for the table, hashes, and update steps.
-The Go exe patcher remains an optional fallback.
+No separate exe patcher is required.
 
 ## Rule format
 
@@ -116,4 +116,4 @@ rules in `dinput8_patches\rules\`.
 - Rules, hook RVAs, and the exe aspect table are tied to the supported exe
   build; regenerate or re-verify after a game update.
 - The local `hudcanvas` exe has one extra HUD constant patch not in
-  `source/patchdata.go`; the DLL leaves it alone.
+  `exe_aspect.json`; the DLL leaves it alone.

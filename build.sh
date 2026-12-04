@@ -3,6 +3,7 @@ set -eu
 cd "$(dirname "$0")"
 mkdir -p bin
 python3 tools/bake_rules.py rules src/rules_baked.h
+python3 tools/bake_exe_patches.py exe_aspect.json src/exe_aspect_patches.h
 build() {
   clang --target=x86_64-w64-windows-gnu -shared -nostdlib -O2 \
     -fno-stack-protector -fno-builtin -Wl,--entry,DllMain -Isrc \

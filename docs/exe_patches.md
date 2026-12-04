@@ -1,24 +1,23 @@
 # Exe aspect patches
 
-The DLL applies the aspect-ratio fix from `source/patchdata.go` **in memory**.
-The exe file is not modified, so there is no backup/restore step and no
-per-file installer.
+The DLL applies the universal aspect-ratio fix in memory. The exe file is not
+modified, so there is no backup/restore step and no per-file installer.
 
-## Source of truth
+## Standalone table
 
-`source/patchdata.go` is the reference. The universal variant is index 5:
-it computes `scale = aspect * 9/16`, so 16:9 is a no-op and 32:9 gets the
-correct projection.
+`exe_aspect.json` in this repo is the source of truth:
 
-`src/exe_aspect_patches.h` is generated from that table by:
+- exe name and variant description;
+- original and universal SHA-256 values;
+- five sites: file offset, short name, role, before bytes, after bytes;
+- notes about the local `hudcanvas` variant.
 
-```
-python3 tools/bake_exe_patches.py ../source/patchdata.go src/exe_aspect_patches.h
-```
+`src/exe_aspect_patches.h` is generated from that JSON by
+`tools/bake_exe_patches.py`. `./build.sh` regenerates it before compiling.
+Do not edit the generated header.
 
-The header stores **file offsets**, exactly as the Go patcher does. The DLL
-maps each one through the live PE section table, so the table stays readable
-against `patchdata.go` when the game updates.
+The bytes were originally recovered in the separate Go aspect patcher. This
+repo now carries the standalone record; no external checkout is required.
 
 ## Table
 
@@ -52,20 +51,19 @@ The preflight prevents a partially patched image. Known builds:
 | local hudcanvas | `10b05df55cb69d2fa714276f77491ec791494a799104c23fab038b88327e25c7` | universal + extra HUD constant |
 
 The local `hudcanvas` exe has four extra bytes at `0x32DB7A1` / `0x32DB7AE`
-(a HUD aspect constant) that are **not** in `patchdata.go`. The DLL treats the
-universal sites as already patched and leaves the extra alone. If that extra
-becomes required, add it as a separate table entry with its own before/after
-and document it here.
+(a HUD aspect constant) that are **not** in `exe_aspect.json`. The DLL treats
+the universal sites as already patched and leaves the extra alone. If that
+extra becomes required, add it as a separate site in the JSON with its own
+before/after and document it here.
 
-Older `patchdata.go` variants (border-only, old-projection, `a`, `b`) are not
-targets. An exe in one of those states has neither the original nor the
-universal bytes at some sites and is skipped.
+Older variants of the original patcher (border-only, old-projection, `a`, `b`)
+are not targets. An exe in one of those states has neither the original nor
+the universal bytes at some sites and is skipped.
 
 ## Timing
 
 - `DllMain` applies the table after the log is open and before `load_rules`.
-  The image is mapped; the sites are plain code (the on-disk patcher works on
-  the same bytes).
+  The image is mapped; the sites are plain code.
 - The first zstd decompression retries once if the first attempt failed. This
   covers a packer/VMProtect stub that decrypts or copies the code after
   `DllMain`. The retry is serialized by `g_exe_lock`.
@@ -90,27 +88,25 @@ exe site projection call off=1bbe753 rva=1bbf153 before
 
 ## Updating for a new game build
 
-1. Update `source/patchdata.go` for the new exe first; verify the Go patcher's
-   original and universal hashes and that it produces a working exe.
-2. Run `python3 tools/bake_exe_patches.py ../source/patchdata.go src/exe_aspect_patches.h`.
-3. Verify the table independently: apply variant 5 bytes to the new **original**
-   exe at the file offsets and compare the SHA-256 with the Go patcher's
-   universal hash. A mismatch means the table or the variant index is wrong.
+1. Edit `exe_aspect.json`: offsets, before/after bytes, hashes, notes.
+2. Run `./build.sh`. It regenerates `src/exe_aspect_patches.h`, builds both
+   DLLs, and runs the tests.
+3. Verify the table independently: apply the JSON `after` bytes to the new
+   **original** exe at the JSON file offsets and compare the SHA-256 with
+   `hashes.universal`. A mismatch means the table is wrong.
 4. Update the hashes and any site notes in this file.
-5. Rebuild; `tools/test_exe_patch.sh` exercises the PE mapping + apply on a
-   synthetic image, but it cannot validate new bytes against the real exe.
-6. Run the game once and check `exe: aspect ok` and the projection at 32:9.
+5. Run the game once and check `exe: aspect ok` and the projection at 32:9.
 
-If the new exe has more/fewer sites, update `NAMES` in
-`tools/bake_exe_patches.py` or let it fall back to `site N` names, then update
-this table.
+`tools/test_exe_patch.sh` exercises the PE mapping and apply logic on a
+synthetic image, but it cannot validate new bytes against the real exe; step 3
+is the data check.
 
 ## Risks
 
 - A future build may keep the offsets but change the nearby code; the
   preflight catches that (unknown) and leaves the game unpatched.
 - If the game verifies its own code pages in memory, in-memory patches could be
-  detected. The on-disk Go patcher already works, so the supported build does
-  not appear to do that.
-- The header contains game code bytes derived from `patchdata.go`. Keep the
-  derivation documented; do not hand-edit the arrays.
+  detected. The on-disk patcher already works, so the supported build does not
+  appear to do that.
+- The JSON contains game code bytes. Keep the derivation documented; edit the
+  JSON, not the generated header.
