@@ -3,6 +3,14 @@
 One rule per `.rule` file. The files are text-safe: the byte strings are
 base64, and comments document the source change.
 
+## Current onboarding rules: 32:9 only
+
+The three installed rules are a static `Scale` 1.0 -> 0.5 (a 50% scale). That
+is correct at 32:9 only; at 21:9 the prompts are about 34% too small. This is
+a deliberate interim fix, not a proper aspect-independent one. The proper fix
+is the baked `AspectRatio` enum (`Width` -> `Smallest`/`None`), which is not
+mapped yet, or a runtime aspect-aware scale.
+
 ```
 # PHS_HUD_OnboardingPrompt / OnboardingGenericPrompt
 # Baked PHXS transform: Scale 1.0 -> 0.5 for 32:9

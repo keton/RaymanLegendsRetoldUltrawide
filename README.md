@@ -1,8 +1,9 @@
 # Rayman Legends Retold Ultrawide Fix
 
 One `dinput8.dll` for ultrawide play: the universal aspect-ratio fix applied
-in memory plus runtime byte patches for the HUD prompts at 21:9 and 32:9. No
-game files are changed.
+in memory plus runtime byte patches for the HUD prompts. The prompt scale is
+currently tuned for 32:9; see the known issue below. No game files are
+changed.
 
 ## Builds
 
@@ -55,6 +56,21 @@ local `hudcanvas` variant), the DLL logs `exe: aspect already patched` and
 leaves it alone. An unknown build logs `exe: aspect skipped` and runs
 unpatched. See `docs/exe_patches.md` for the table, hashes, and update steps.
 No separate exe patcher is required.
+
+## Known issue: prompt scale is static 32:9
+
+The three onboarding rules are a static `Scale = 0.5`. That is the inverse of
+the 32:9 aspect scale (2.0) and is **not** an aspect-independent fix.
+
+- 32:9: correct.
+- 21:9: the prompt is about 34% smaller than it should be (the correct inverse
+  is `16/21 ≈ 0.762`).
+- 16:9: not targeted; half size.
+
+The aspect-ratio patch itself works at 21:9. The root cause is
+`AspectRatio_Width` on the three onboarding widgets. The proper fix is the
+baked `PHXS` enum (`Width` -> `Smallest`/`None`), which is not mapped yet, or
+a runtime aspect-aware scale. Until then the release is 32:9-tuned.
 
 ## Rule format
 

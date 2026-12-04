@@ -120,6 +120,8 @@ replace=<base64 of the bytes to write>
   `src/rules_baked.h`; the debug build loads
   `rules\*.rule` next to the DLL.
 - Detailed format notes: `rules/README.md`.
+- The installed onboarding rules are a static 0.5 scale tuned for 32:9; at
+  21:9 the prompts are smaller than intended. See `rules/README.md`.
 
 ## Locating a new widget record
 
