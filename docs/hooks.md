@@ -6,8 +6,18 @@ already imports `dinput8.dll`, so the DLL loads at process start and forwards
 
 Two builds:
 
-- `-DDEBUG_BUILD=0` release: baked rules, no page dumps, short log.
-- `-DDEBUG_BUILD=1` debug: rules from `rules\` next to the DLL, page dumps, long log.
+| file | rules | dumps | log |
+|---|---|---|---|
+| `bin/dinput8.dll` (release) | baked from `rules/*.rule` | none | short |
+| `bin/dinput8_debug.dll` (debug) | `rules\*.rule` next to the DLL | `dumps/json`, `dumps/bin`, `dumps/patched` | detailed |
+
+`./build.sh` builds both, bakes the release rules, and runs the Python
+synthetic rule test plus the C rule and exe-patch tests under Wine.
+
+To use either build, copy it next to `RaymanLegendsRetold_steam.exe` as
+`dinput8.dll`. The release build needs no rules folder; the debug build reads
+`rules\*.rule` next to the DLL. Remove `dinput8.dll` to restore the game. The
+debug build writes dumps and a long log; use the release build for play.
 
 ## Active hook: engine zstd wrapper
 
@@ -74,7 +84,7 @@ failed allocation logs `hook: install failed, VirtualAlloc failed`.
 
 ## Supporting the next game patch
 
-1. Check the exe size and SHA-256 against `README.md`. The universal and
+1. Check the exe size and SHA-256 against `exe_patches.md`. The universal and
    `hudcanvas` aspect variants differ only at aspect-constant sites, not at
    `0x31d380`, so the hook RVA stays valid across those variants.
 2. If the exe changed, find the function at the old RVA. If the 14-byte
@@ -137,8 +147,12 @@ See `exe_patches.md` for the table, known exe hashes, and the update procedure.
 
 ## Logging
 
+The log is `dinput8_log.txt` next to the DLL and is truncated each run.
+
 - Release: header, hook result, rules list, first match per rule, summary.
   Target is about 10 lines per run.
+- A release `match:` line uses
+  `match: [index] name page=<fnv64> hits=N off=<page offset>`.
 - Debug: adds one `SDPX` line per SDPX page, one `PATCH` line per matching
   page, and a `dumps: json/bins/patched` summary.
 - `dumps/json` holds JSON-looking pages, `dumps/bin` holds non-JSON pages that

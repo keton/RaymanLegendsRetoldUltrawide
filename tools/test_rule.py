@@ -1,29 +1,53 @@
 #!/usr/bin/env python3
 """Test text .rule files against a dumped decompressed page.
 
+Each rule must match exactly once in the buffer left by the previous rule.
 Usage: test_rule.py --page dumps/json/page_62319_<hash> [--rules-dir rules]
 """
 import argparse
-import base64
 import glob
 import os
+import sys
+from collections import namedtuple
+
+from rule_format import RuleFormatError, parse_rule
+
+
+class RuleError(ValueError):
+    pass
+
+
+RuleResult = namedtuple("RuleResult", "path hits offset find_len repl_len")
 
 
 def load_rules(directory: str):
-    for path in sorted(glob.glob(os.path.join(directory, "*.rule"))):
-        find = repl = None
-        for line in open(path, encoding="utf-8"):
-            line = line.strip()
-            if not line or line.startswith("#"):
-                continue
-            if line.startswith("find="):
-                find = base64.b64decode(line[5:], validate=True)
-            elif line.startswith("replace="):
-                repl = base64.b64decode(line[8:], validate=True)
-        if find is None or repl is None:
-            print(f"bad rule: {path}")
-            continue
+    """Yield (path, find, replace) for every valid rule in `directory`."""
+    paths = sorted(glob.glob(os.path.join(directory, "*.rule")))
+    if not paths:
+        raise RuleError(f"no .rule files in {directory}")
+    for path in paths:
+        try:
+            find, repl = parse_rule(path)
+        except RuleFormatError as error:
+            raise RuleError(str(error)) from error
         yield path, find, repl
+
+
+def apply_rules(page: bytes, rules):
+    """Apply rules sequentially to the current buffer.
+
+    This mirrors the DLL: each rule searches the buffer left by the previous
+    rule. Returns the patched bytes and one RuleResult per rule.
+    """
+    patched = bytearray(page)
+    results = []
+    for path, find, repl in rules:
+        hits = patched.count(find)
+        offset = patched.find(find)
+        results.append(RuleResult(path, hits, offset, len(find), len(repl)))
+        if hits:
+            patched = patched.replace(find, repl)
+    return bytes(patched), results
 
 
 def main() -> int:
@@ -34,20 +58,41 @@ def main() -> int:
     ap.add_argument("--out")
     args = ap.parse_args()
 
-    page = open(args.page, "rb").read()
-    patched = bytearray(page)
-    for path, find, repl in load_rules(args.rules_dir):
-        hits = page.count(find)
-        print(f"rule: {path}")
-        print(f"  page={len(page)} hits={hits} lengths={len(find)}/{len(repl)}")
-        if hits and len(find) == len(repl):
+    try:
+        page = open(args.page, "rb").read()
+    except OSError as error:
+        print(f"error: {error}", file=sys.stderr)
+        return 2
+    try:
+        rules = list(load_rules(args.rules_dir))
+    except RuleError as error:
+        print(f"error: {error}", file=sys.stderr)
+        return 2
+
+    patched, results = apply_rules(page, rules)
+    failures = 0
+    for result in results:
+        print(f"rule: {result.path}")
+        print(
+            f"  page={len(page)} hits={result.hits} offset={result.offset} "
+            f"lengths={result.find_len}/{result.repl_len}"
+        )
+        if result.hits == 1:
             print("  MATCH")
-            patched = patched.replace(find, repl)
-        else:
+        elif result.hits == 0:
             print("  NO MATCH")
+            failures += 1
+        else:
+            print("  MULTIPLE MATCHES")
+            failures += 1
+
+    if failures:
+        print(f"FAILED: {failures} rule(s) did not match exactly once", file=sys.stderr)
+        return 1
     if args.apply:
         out = args.out or (os.path.basename(args.page) + ".patched")
-        open(out, "wb").write(patched)
+        with open(out, "wb") as patched_file:
+            patched_file.write(patched)
         print("applied to", out)
     return 0
 

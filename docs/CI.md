@@ -1,7 +1,8 @@
 # CI
 
 Workflow: `.github/workflows/build.yml`. It runs on Ubuntu, cross-compiles the
-two Windows DLLs with clang + mingw-w64, and runs both C tests under Wine.
+two Windows DLLs with clang + mingw-w64, runs the Python synthetic rule test,
+and runs both C tests under Wine.
 
 ## Triggers
 
@@ -56,6 +57,29 @@ The build auto-detects the mingw import library path for Fedora
 (`/usr/x86_64-w64-mingw32/sys-root/mingw/lib`) or Ubuntu/Debian
 (`/usr/x86_64-w64-mingw32/lib`).
 
+## Rule tests
+
+`build.sh` runs `tools/test_rule_synthetic.py` before the C tests. It builds a
+synthetic page from authored rule bytes and covers independent rules,
+overlapping rules in both orders, a no-match rule, the page-fit check used to
+reject an anchor that crosses a 64 KiB page boundary, and the golden runner
+against an authored asset tree. It needs no game data.
+
+The real-page golden test is local-only. Point it at the extracted asset tree:
+
+```
+python3 tools/test_rules_golden.py --assets ./game_assets
+```
+
+The manifest names the asset and a 0-based 64 KiB chunk; the test slices that
+page, checks its SHA-256, each rule's hit count and offset, and the final
+patched SHA-256 against `testdata/onboarding_page_golden.json`. A live dump
+still works with `--page` or `RAYMAN_DUMP_PAGE`. A game update that changes the
+page fails with `unsupported page`; review the change and refresh the manifest.
+Without a page or an assets tree it prints `SKIP` and exits 0, so public CI
+never needs game data. The manifest contains only hashes and offsets, no page
+bytes.
+
 ## Releasing
 
 1. Push the branch and confirm the build artifact.
@@ -65,8 +89,8 @@ The build auto-detects the mingw import library path for Fedora
 The workflow needs `contents: write` for the release job; it uses the default
 `GITHUB_TOKEN`, no extra secret. The `build` job is read-only.
 
-## Current limitation
+## Current rule choice
 
-The onboarding prompt rules are a static 32:9 scale. The aspect-ratio patch is
-correct at 21:9, but the prompts are smaller than intended there. This is a
-release note in the draft and is documented in the README known issue.
+The onboarding prompt rules change `AspectRatio` from `Width` to `Height` and
+leave `Scale` at 1.0. The earlier static 0.5 scale workaround is no longer
+installed. See `rule_workflow.md`.

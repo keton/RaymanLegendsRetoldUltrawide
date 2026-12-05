@@ -1,7 +1,8 @@
 # File formats
 
 Observed on the supported Rayman Legends Retold Steam build (446,763,512-byte
-exe, Snowdrop data version 25.5.0/25.5.1, SDF toc version 43).
+exe, Snowdrop data version 25.5.0/25.5.1, SDF toc version 43). Play tested on
+Steam build 26720422 in Linux/Proton.
 
 ## Archive: `sdf.sdftoc` + `sdf-A-*.sdfdata`
 
@@ -86,53 +87,62 @@ expect the raw JSON GUID bytes in the baked graph.
 - Starts with `PHXS`; the payload is a compact binary object graph.
 - Primitive values are little-endian. A widget transform is ten contiguous
   floats: `Position.xyz, Pivot.xyz, 0, Scale.xyz`.
-- The graph is not fully decoded. The transform is the reliable anchor because
-  its floats match the source JSON exactly.
+- The widget record layout is decoded: class CRC32, presence mask, transform,
+  layout enums, nested values, and record encoding. See
+  `phoenix_format.md` for the specification and `tools/phoenix_graph.py` for
+  the reader/writer.
 - OnboardingPrompt tail (6518 bytes) widget records:
 
-| widget | record offset | Scale offset | Position / Pivot |
-|---|---|---|---|
-| `OnboardingGenericPrompt` | `0x5ee` | `0x60a` | `(770.802856,-548.904968,0)` / `(105.795334,50,0)` |
-| `OnboardingMove` | `0x704` | `0x720` | `(770.802856,531.095032,0)` / `(105.795334,50,0)` |
-| `OnboardingMurphyHalfJoycon` | `0x811` | `0x82d` | `(0,-1080,0)` / `(169.863388,50,0)` |
+| widget | record offset | values offset | Scale offset | Position / Pivot |
+|---|---|---|---|---|
+| `OnboardingGenericPrompt` | `0x5d5` | `0x5ee` | `0x60a` | `(770.802856,-548.904968,0)` / `(105.795334,50,0)` |
+| `OnboardingMove` | `0x6eb` | `0x704` | `0x720` | `(770.802856,531.095032,0)` / `(105.795334,50,0)` |
+| `OnboardingMurphyHalfJoycon` | `0x7f8` | `0x811` | `0x82d` | `(0,-1080,0)` / `(169.863388,50,0)` |
 
-- All three Scale triplets are `1.0,1.0,1.0`. The installed rules change them
-  to `0.5,0.5,0.5`, the 16:9-equivalent at 32:9 (the exe aspect scale is 2.0).
-- The 40-byte rule find is these ten floats; the replace changes the last
-  twelve bytes.
+- All three Scale triplets are `1.0,1.0,1.0` and the installed rules leave them
+  unchanged. The rules change AspectRatio from Width (2) to Height (3).
+- The installed 90-byte rule anchor starts at the record offset (GUID, class
+  CRC, bit count, presence mask) and ends after AspectRatio.
+  `tools/phoenix_graph.py rule` emits that form.
+- The earlier 40-byte transform form started at the values offset and changed
+  the last twelve bytes; it is kept here for comparison only.
 - The tail also contains 12 `1.0` floats: nine Scale values plus three
   `AlphaTint` values. Count them when locating a record; do not patch all
   `1.0` values blindly.
 
 ## Rule format
 
-Text file, one rule per `.rule`:
-
-```
-# source comment
-find=<base64 of the bytes to find>
-replace=<base64 of the bytes to write>
-```
-
-- Same decoded length; every occurrence on the page is replaced.
-- Repo source: `rules/*.rule`.
-- Release build bakes them via `tools/bake_rules.py` into
-  `src/rules_baked.h`; the debug build loads
-  `rules\*.rule` next to the DLL.
-- Detailed format notes: `rules/README.md`.
-- The installed onboarding rules are a static 0.5 scale tuned for 32:9; at
-  21:9 the prompts are smaller than intended. See `rules/README.md`.
+Rules are byte replacements in decompressed pages. The file format and the
+current installed rules are in `rules/README.md`; the generation workflow is
+in `rule_workflow.md`.
 
 ## Locating a new widget record
+
+`tools/phoenix_graph.py rule` automates the modern 90-byte record anchor. The
+manual ten-float method below produces the older 40-byte transform form and
+remains useful for inspecting or recreating it.
 
 1. Dump the live page with the debug DLL; get the SDPX page and the tail page.
 2. Read the `.fruit` manifest to identify the asset and baked path.
 3. Take the JSON `Position`/`PivotPoint` values, pack each as
    `struct.pack('<f', value)`, and search the `PHXS` tail.
 4. The ten-float record starts there; the last three floats are `Scale`.
-5. Build the 40-byte `find` and the same with the new Scale; base64 both.
+5. To reproduce the older form, build the 40-byte `find` and the same with the
+   new Scale; base64 both.
 6. Verify the snippet is unique in the page and test with
    `tools/test_rule.py --page <dump> --rules-dir rules --apply`.
+
+## Asset extraction
+
+The `./game_assets` tree used for this work was produced with the Rayman
+Legends Retold fork of Galanthus:
+[keton/Galanthus, branch `dev/RaymanLegendsRetold`](https://github.com/keton/Galanthus/tree/dev/RaymanLegendsRetold).
+
+`./game_assets` is a local symlink to an extraction; it is not part of this
+repository and is absent in CI. Use that fork to unpack a matching game install
+again after a game update. Then run `tools/verify_phoenix.py` (defaults to
+`./game_assets`) and `tools/test_rules_golden.py --assets ./game_assets` against
+the new tree, and regenerate rules from the new assets if a page hash changed.
 
 ## External tooling / format family
 
@@ -140,7 +150,8 @@ The Snowdrop container and binary graph are a known family:
 
 - QuickBMS `ubisoft_sdf.bms`: archive extraction.
 - SnowplowCLI: SDF extractor (C#).
-- Galanthus: Snowdrop file library (container/decryption).
+- Galanthus: Snowdrop file library (container/decryption); see the Rayman
+  Legends Retold fork above.
 - DTZxPorter Hunter: exports assets and decompiles binary graph objects to
   their text format (TD/TD2/AFOP/XDEF/SWOL).
 - Raindrop / Universal Snowdrop Modloader: loose-file asset loading.
@@ -149,8 +160,10 @@ None lists this Rayman build, but the formats match the same family.
 
 ## Unknowns
 
-- The full `PHXS` object graph (property IDs, enums, layout flags) is not
-  decoded. Transforms and fixed-width scalars are the practical anchors.
+- The tail header type table and scene-level array glue are not decoded; the
+  widget records and their fields are. See `phoenix_format.md`.
+- `ImageWidgetInstance` / `LabelWidgetInstance` class-specific tail fields and
+  `Effects` arrays are not modeled yet.
 - The graph layout can move after a game update. Re-generate snippets from a
   new dump; do not hardcode file offsets into the DLL.
 - Page length and SDPX sizes are fixed; only same-length edits are safe.

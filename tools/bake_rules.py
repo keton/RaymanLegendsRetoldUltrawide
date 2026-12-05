@@ -4,37 +4,27 @@
 The .rule files stay the source of truth in the repo. This tool validates
 them and emits C byte arrays so the release build needs no rules folder.
 """
-import base64
 import glob
 import json
 import os
 import sys
 
-
-def parse(path):
-    find = repl = None
-    for line in open(path, encoding="utf-8"):
-        line = line.strip()
-        if not line or line.startswith("#"):
-            continue
-        if line.startswith("find="):
-            find = base64.b64decode(line[5:], validate=True)
-        elif line.startswith("replace="):
-            repl = base64.b64decode(line[8:], validate=True)
-    if find is None or repl is None:
-        raise SystemExit(f"{path}: missing find= or replace=")
-    if not find or len(find) != len(repl):
-        raise SystemExit(f"{path}: find/replace must have equal nonzero length")
-    return find, repl
+from rule_format import RuleFormatError, parse_rule
 
 
 def main():
     if len(sys.argv) != 3:
         raise SystemExit("usage: bake_rules.py <rules-dir> <out-header>")
     src, out = sys.argv[1], sys.argv[2]
+    paths = sorted(glob.glob(os.path.join(src, "*.rule")))
+    if not paths:
+        raise SystemExit(f"no .rule files in {src}")
     rules = []
-    for path in sorted(glob.glob(os.path.join(src, "*.rule"))):
-        find, repl = parse(path)
+    for path in paths:
+        try:
+            find, repl = parse_rule(path)
+        except RuleFormatError as error:
+            raise SystemExit(str(error)) from error
         rules.append((os.path.splitext(os.path.basename(path))[0], find, repl))
 
     lines = [

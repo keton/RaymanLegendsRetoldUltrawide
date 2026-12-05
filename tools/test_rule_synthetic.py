@@ -1,0 +1,205 @@
+#!/usr/bin/env python3
+"""Synthetic multi-rule test for test_rule.py. No game data required.
+
+Run by build.sh/CI. The fixture is authored here; only the rule application
+code and the page-fit predicate are shared with the real tooling.
+"""
+import base64
+import hashlib
+import json
+import subprocess
+import sys
+import tempfile
+from pathlib import Path
+
+TOOLS = Path(__file__).resolve().parent
+TEST_RULE = TOOLS / "test_rule.py"
+
+GOLDEN_PAGE = b"alpha-0123456789-beta-ABCDEFGHIJ-gamma"
+GOLDEN_EXPECTED = b"alpha-abcdefghij-beta-klmnopqrst-gamma"
+
+failures = []
+
+
+def check(ok, message):
+    if not ok:
+        failures.append(message)
+
+
+def write_rule(directory: Path, name: str, find: bytes, repl: bytes) -> None:
+    (directory / f"{name}.rule").write_text(
+        "# synthetic\n"
+        f"find={base64.b64encode(find).decode('ascii')}\n"
+        f"replace={base64.b64encode(repl).decode('ascii')}\n",
+        encoding="utf-8",
+    )
+
+
+def run_cli(page: Path, rules: Path, *extra: str):
+    return subprocess.run(
+        [sys.executable, str(TEST_RULE), "--page", str(page), "--rules-dir", str(rules), *extra],
+        capture_output=True,
+        text=True,
+    )
+
+
+def check_application() -> None:
+    sys.path.insert(0, str(TOOLS))
+    from phoenix_graph import PAGE_SIZE, rule_fits_page
+    from test_rule import apply_rules
+
+    check(rule_fits_page(0, 90, 1000), "anchor inside one page must be accepted")
+    check(not rule_fits_page(0, 90, PAGE_SIZE - 50), "anchor crossing a page must be rejected")
+
+    patched, results = apply_rules(
+        GOLDEN_PAGE,
+        [
+            ("first", b"0123456789", b"abcdefghij"),
+            ("second", b"ABCDEFGHIJ", b"klmnopqrst"),
+        ],
+    )
+    check(patched == GOLDEN_EXPECTED, "independent rules: wrong patched bytes")
+    check([result.hits for result in results] == [1, 1], "independent rules: wrong hit counts")
+    check([result.offset for result in results] == [6, 22], "independent rules: wrong offsets")
+
+    patched, results = apply_rules(
+        b"0123456789",
+        [
+            ("a", b"01234", b"aaaaa"),
+            ("b", b"23456", b"bbbbb"),
+        ],
+    )
+    check(patched == b"aaaaa56789", "overlap a->b: second rule must not apply")
+    check([result.hits for result in results] == [1, 0], "overlap a->b: wrong hit counts")
+    check(results[1].offset == -1, "overlap a->b: second rule must report no offset")
+
+    patched, results = apply_rules(
+        b"0123456789",
+        [
+            ("b", b"23456", b"bbbbb"),
+            ("a", b"01234", b"aaaaa"),
+        ],
+    )
+    check(patched == b"01bbbbb789", "overlap b->a: first rule must win")
+    check([result.hits for result in results] == [1, 0], "overlap b->a: wrong hit counts")
+
+    patched, results = apply_rules(b"0123456789", [("miss", b"zzz", b"yyy")])
+    check(patched == b"0123456789", "no-match rule changed the page")
+    check(results[0].hits == 0 and results[0].offset == -1, "no-match rule: wrong result")
+
+
+def check_cli() -> None:
+    with tempfile.TemporaryDirectory() as temp:
+        root = Path(temp)
+        page = root / "page.bin"
+        page.write_bytes(b"0123456789")
+        rules = root / "rules"
+        rules.mkdir()
+        out = root / "out.bin"
+
+        write_rule(rules, "one", b"01234", b"aaaaa")
+        result = run_cli(page, rules, "--apply", "--out", str(out))
+        check(result.returncode == 0, f"cli single: rc={result.returncode}\n{result.stderr}")
+        check(out.exists() and out.read_bytes() == b"aaaaa56789", "cli single: wrong output")
+
+        rules = root / "overlap"
+        rules.mkdir()
+        write_rule(rules, "a", b"01234", b"aaaaa")
+        write_rule(rules, "b", b"23456", b"bbbbb")
+        out = root / "overlap.bin"
+        result = run_cli(page, rules, "--apply", "--out", str(out))
+        check(result.returncode == 1, f"cli overlap: expected rc=1, got {result.returncode}")
+        check("FAILED" in result.stderr, "cli overlap: missing failure message")
+        check(not out.exists(), "cli overlap: output must not be written on failure")
+
+        rules = root / "miss"
+        rules.mkdir()
+        write_rule(rules, "miss", b"zzz", b"yyy")
+        result = run_cli(page, rules)
+        check(result.returncode == 1, f"cli no-match: expected rc=1, got {result.returncode}")
+
+        rules = root / "bad"
+        rules.mkdir()
+        write_rule(rules, "bad", b"abc", b"de")
+        result = run_cli(page, rules)
+        check(result.returncode == 2, f"cli bad-length: expected rc=2, got {result.returncode}")
+
+
+def check_golden() -> None:
+    sys.path.insert(0, str(TOOLS))
+    from phoenix_graph import PAGE_SIZE
+
+    with tempfile.TemporaryDirectory() as temp:
+        root = Path(temp)
+        assets = root / "assets"
+        assets.mkdir()
+        rules = root / "rules"
+        rules.mkdir()
+        manifest = root / "golden.json"
+        page = b"AAAAABBBBB"
+        (assets / "a.bin").write_bytes(bytes(PAGE_SIZE) + page)
+        write_rule(rules, "swap", b"AAAAA", b"CCCCC")
+        manifest.write_text(
+            json.dumps(
+                {
+                    "asset": "a.bin",
+                    "chunk": 1,
+                    "page": {"size": len(page), "sha256": hashlib.sha256(page).hexdigest()},
+                    "rules": [{"name": "swap", "hits": 1, "offset": 0}],
+                    "patched_sha256": hashlib.sha256(b"CCCCCBBBBB").hexdigest(),
+                }
+            ),
+            encoding="utf-8",
+        )
+
+        def run_golden(*extra: str):
+            return subprocess.run(
+                [
+                    sys.executable,
+                    str(TOOLS / "test_rules_golden.py"),
+                    "--manifest", str(manifest),
+                    "--rules-dir", str(rules),
+                    *extra,
+                ],
+                capture_output=True,
+                text=True,
+            )
+
+        result = run_golden("--assets", str(assets))
+        check(result.returncode == 0, f"golden assets: rc={result.returncode}\n{result.stderr}")
+        check("OK: real-page golden" in result.stdout, "golden assets: missing OK")
+
+        page_file = root / "page.bin"
+        page_file.write_bytes(page)
+        result = run_golden("--page", str(page_file))
+        check(result.returncode == 0, f"golden page: rc={result.returncode}\n{result.stderr}")
+
+        (assets / "a.bin").write_bytes(bytes(PAGE_SIZE) + b"XXXXXBBBBB")
+        result = run_golden("--assets", str(assets))
+        check(
+            result.returncode == 1,
+            f"golden changed asset: expected rc=1, got {result.returncode}",
+        )
+        check("unsupported page" in result.stderr, "golden changed asset: missing hash error")
+
+        result = run_golden("--assets", str(root / "missing"))
+        check(
+            result.returncode == 2,
+            f"golden missing assets: expected rc=2, got {result.returncode}",
+        )
+
+
+def main() -> int:
+    check_application()
+    check_cli()
+    check_golden()
+    if failures:
+        for message in failures:
+            print(f"FAIL: {message}", file=sys.stderr)
+        return 1
+    print("synthetic rule test ok")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

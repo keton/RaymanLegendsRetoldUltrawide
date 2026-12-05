@@ -1,19 +1,20 @@
 # Rule files
 
-One rule per `.rule` file. The files are text-safe: the byte strings are
-base64, and comments document the source change.
+One rule per `.rule` file: base64 `find=` and `replace=` lines plus comments.
+The asset format, field offsets, and enum values are in
+`../docs/phoenix_format.md`. For finding a target and generating a tested rule,
+start with `../docs/rule_workflow.md`.
 
-## Current onboarding rules: 32:9 only
+## Current onboarding rules
 
-The three installed rules are a static `Scale` 1.0 -> 0.5 (a 50% scale). That
-is correct at 32:9 only; at 21:9 the prompts are about 34% too small. This is
-a deliberate interim fix, not a proper aspect-independent one. The proper fix
-is the baked `AspectRatio` enum (`Width` -> `Smallest`/`None`), which is not
-mapped yet, or a runtime aspect-aware scale.
+The three installed rules change the baked `AspectRatio` enum from `Width` to
+`Height` and leave `Scale` at 1.0.
+
+## Format
 
 ```
-# PHS_HUD_OnboardingPrompt / OnboardingGenericPrompt
-# Baked PHXS transform: Scale 1.0 -> 0.5 for 32:9
+# OnboardingGenericPrompt [ContainerWidgetInstance]
+# aspect_ratio: Width -> Height
 find=<base64 of the bytes to find>
 replace=<base64 of the bytes to write>
 ```
@@ -25,12 +26,20 @@ replace=<base64 of the bytes to write>
 - The release DLL bakes these files at build time via `tools/bake_rules.py`
   into `src/rules_baked.h`; it does not read the folder.
 
-Patch the **baked `PHXS` graph**, not the source JSON. A `.fruit` manifest
-names the baked file; the graph stores widget transforms as plain little-endian
-floats. Use the transform as the anchor, as the installed onboarding rules do.
+A rule must match inside one decompressed page; `phoenix_graph.py rule` refuses
+an anchor that crosses the 64 KiB page boundary.
+
+Patch the **baked `PHXS` graph**, not the source JSON. Keep only one rule per
+widget: anchors include the transform and layout fields, so two rules for the
+same widget overlap and the second stops matching. Generate one rule with every
+desired field, or replace the old rule.
 
 Validate a rule against a dump before using it:
 
 ```
 python3 tools/test_rule.py --page <dump> --rules-dir rules --apply
 ```
+
+`test_rule.py` applies rules in order to the current buffer and exits nonzero
+unless each rule matches exactly once. Overlapping rules therefore fail instead
+of being silently skipped.

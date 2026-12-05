@@ -1,0 +1,244 @@
+# Rule workflow: widget name to tested asset patch rule
+
+Entry point when the task starts as "I have an interesting widget name" or
+"this HUD element is wrong at 32:9". The format reference is
+`docs/phoenix_format.md`; the tool is `tools/phoenix_graph.py`.
+
+Rules are byte replacements in decompressed pages. The runtime never reads the
+source JSON, so every edit below targets the baked `PHX*` tail. Two hard
+constraints follow from the loader: the replacement must keep the page length,
+and the match must sit inside one decompressed page.
+
+## 1. Find the asset
+
+Start from the widget or scene name and search the extracted tree.
+
+```bash
+ASSETS="./game_assets"   # extracted asset tree, local developer only
+GAME="./game_data"       # game install, local developer only
+TOOLS="./tools"
+
+rg -l 'OnboardingGenericPrompt|PHS_HUD_OnboardingPrompt' "$ASSETS"
+```
+
+`game_assets` and `game_data` are symlinks that exist only in a local
+developer tree; a clean clone and CI have neither. Point `ASSETS`/`GAME` at
+your own extraction and install when the symlinks are missing.
+
+Two kinds of hit matter:
+
+- A `.pnxscene` file is a text manifest. Read its `myDataFile` line; that is
+  the exact `steambot/baked/phoenix/assets/<guid>.pnxgamedata` path.
+- A `.pnxgamedata` file is the SDPX container itself, and is the target.
+
+Use `myDataFile`, not `myGuid`. The manifest GUID is byte-reordered and does
+not match the filename; the filename GUID matches the scene JSON `ObjectID`.
+
+If the asset is not extracted, use the
+[Rayman Legends Retold Galanthus fork](https://github.com/keton/Galanthus/tree/dev/RaymanLegendsRetold)
+by its SDPX asset path. If only live dumps exist, concatenate the pages until
+the SDPX header sizes add up, then treat the result as the asset.
+
+Validate the target before editing:
+
+```bash
+python3 "$TOOLS/phoenix_graph.py" list "$ASSET"
+```
+
+A `SceneTemplate` (`PHXSC`) contains widget instances. A
+`ContainerWidgetTemplate` (`PHXWI`) is a reusable widget tree. The same widget
+can appear in both, so prefer the asset the bug actually renders.
+
+## 2. Inspect the widget
+
+```bash
+python3 "$TOOLS/phoenix_graph.py" list "$ASSET"
+python3 "$TOOLS/phoenix_graph.py" dump "$ASSET" -o /tmp/model.json
+```
+
+`list` prints class, Scale, AnchorPoint, repositioning, resizing, and
+AspectRatio. `dump` adds `values_offset`, `record_offset`, `alpha_offset`,
+`visible_offset`, and the nested property/component values.
+
+`record_offset` is the start of the object header (GUID, class CRC, bit count,
+presence mask); `values_offset` is the first value after the mask. Generated
+rules start at `record_offset`; the older 40-byte transform rules start at
+`values_offset`. See section 5.
+
+Decide which field is wrong:
+
+- The element is the wrong size at every aspect ratio: Scale.
+- The element is the right shape but wrong under ultrawide: AspectRatio or a
+  LayoutMetrics field.
+- The element is in the wrong place only at non-16:9: AnchorPoint or
+  repositioning.
+- Text or image content is wrong: likely outside the modeled prefix; see
+  section 7.
+
+Full records are decoded for `ContainerWidgetInstance` and `GroupInstance`.
+`ImageWidgetInstance` and `LabelWidgetInstance` share the same prefix, so
+Scale and layout edits work, while their class-specific tails are opaque.
+
+## 3. Field locations and enums
+
+Field offsets are relative to the widget's `values_offset`; the full table,
+encodings, and all enum tables (including `AspectRatio`, `AnchorPoint`, and
+`LayoutMetrics`) are in
+[`phoenix_format.md`](phoenix_format.md#widget-property-order). They are not
+repeated here.
+
+The generated anchor starts at `record_offset` and ends after AspectRatio; for
+the onboarding container widgets that is 90 bytes (25-byte object header plus
+the 65-byte value prefix).
+
+After AspectRatio the record contains variable nested objects. Use the
+`alpha_offset`, `visible_offset`, and similar fields from `dump` rather than
+hardcoding those positions.
+
+Do not search and replace a float such as `1.0` globally. The same value
+appears in transforms, ColorTint, AlphaTint, and nested values. Use the widget
+record or the generated rule, which anchors on the widget GUID.
+
+## 4. Test the edit on the asset
+
+```bash
+python3 "$TOOLS/phoenix_graph.py" patch "$ASSET" \
+  --widget OnboardingGenericPrompt \
+  --aspect-ratio Height \
+  -o /tmp/test.pnxgamedata
+
+python3 "$TOOLS/phoenix_graph.py" list /tmp/test.pnxgamedata
+python3 "$TOOLS/phoenix_graph.py" roundtrip "$ASSET"
+```
+
+`patch` supports `--scale`, `--aspect-ratio`, `--anchor-point`,
+`--x-repositioning`, `--y-repositioning`, `--width-resizing`,
+`--height-resizing`, `--alpha-tint`, and `--visible`.
+
+For a page-level test, the absolute offset inside the full SDPX container is:
+
+```text
+20 + jsonSize + values_offset + field_offset
+```
+
+The loader dumps decompressed chunks with a 65536-byte maximum; the final chunk
+can be shorter. Convert an absolute SDPX offset to a chunk with
+`page = offset // 65536` and `page_offset = offset % 65536`. For the onboarding
+asset, page 2 starts at absolute `0x10000`, so subtract `0x10000` from the
+absolute offsets. `tools/test_rule.py --page` expects one decompressed chunk,
+not the full asset.
+
+Keep the replacement the same length as the match.
+
+`phoenix_graph.py rule` refuses an anchor that crosses a 65536-byte page
+boundary; such a rule could never match one decompressed page.
+
+## 5. Emit the rule
+
+```bash
+python3 "$TOOLS/phoenix_graph.py" rule "$ASSET" \
+  --widget OnboardingGenericPrompt \
+  --aspect-ratio Height \
+  -o "./rules/baked_onboarding_generic_aspect.rule"
+```
+
+The generated anchor covers the widget ObjectID, class CRC, bit count, presence
+mask, transform, and layout enums through AspectRatio. It is unique in the asset
+and same-length. `rule` rejects non-unique anchors, edits that do not change
+the anchor, and anchors that cross a page boundary.
+
+The earlier 40-byte transform form is historical; see
+[`file_formats.md`](file_formats.md) and [`phoenix_format.md`](phoenix_format.md).
+`rule` does not emit it.
+
+The command supports fields inside that anchor: Scale, AspectRatio,
+AnchorPoint, and the four LayoutMetrics fields. Alpha and Visible are written
+after the anchor, so `rule` refuses them; either extend `make_rule` in
+`phoenix_graph.py` to end at `activate_offset`, or build the anchor manually
+from `dump` offsets.
+
+A generated anchor includes both Scale and AspectRatio. Two separately
+generated rules for the same widget therefore overlap: applying one changes
+bytes that the other's `find` requires, so the second stops matching. Generate
+a single rule with every desired field, or keep only one rule per widget.
+
+`tools/test_rule.py` applies rules sequentially to the current buffer and fails
+unless every rule matches exactly once. It exits nonzero on a no-match or a
+multiple-match, so an overlapping rule set fails instead of silently doing part
+of the work. It still validates only one page.
+
+Name the file for the scene, widget, and field, and keep the generated comment
+header accurate about the source value and the new value.
+
+## 6. Verify before shipping
+
+1. `phoenix_graph.py roundtrip <patched>` still reports exact bytes.
+2. Apply the rule to the relevant dump page and run
+   `tools/test_rule.py --page <dump> --rules-dir rules --apply`.
+3. Confirm the rule matches exactly once. The debug DLL log prints
+   `hits=1 off=...`.
+4. Hand-built rules only: check the match does not straddle two decompressed
+   pages. `phoenix_graph.py rule` already rejects page-crossing anchors.
+5. Test in game one rule at a time, and prefer an enum fix over a static Scale
+   when the bug depends on aspect ratio.
+6. Optional local golden check:
+   `python3 tools/test_rules_golden.py --assets ./game_assets` (or pass
+   `--page <dump>`). It derives the page from the extracted asset tree, then
+   verifies the page hash, per-rule hits/offsets, and final patched hash from
+   `testdata/onboarding_page_golden.json`; without either input it skips.
+
+## 7. When the field is not modeled
+
+The modeled prefix fields (see `phoenix_format.md`) cover the common layout
+fields. For anything after AspectRatio, extend the library instead of guessing:
+
+1. Compare two assets whose source JSON differs in that field.
+2. Identify the class CRC with `zlib.crc32(ClassName)`.
+3. Parse the object grammar in `docs/phoenix_format.md`: class CRC, bit count,
+   mask, values; `02 00` nested objects; varint strings; class+GUID references.
+4. Add the field to `Widget`, parse it, encode it, and update
+   `tools/verify_phoenix.py`.
+5. Re-run the full corpus verifier.
+
+The opaque parts are the tail header/type table and the scene-level array glue
+between widgets. Preserve those bytes; do not try to rebuild them.
+
+## Worked example
+
+`OnboardingGenericPrompt` resolves as follows:
+
+```text
+rg -l 'OnboardingGenericPrompt' assets
+  -> .../assets/steambot/baked/phoenix/assets/dc816b5f-....pnxgamedata
+
+phoenix_graph.py list <asset>
+  -> OnboardingGenericPrompt [ContainerWidgetInstance] aspect=Width scale=[1,1,1]
+
+phoenix_graph.py rule <asset> --widget OnboardingGenericPrompt --aspect-ratio Height
+  -> 90-byte record anchor
+     record_offset = 1493 (tail+0x5d5)
+     absolute SDPX offset 0x1DFCE
+     page-2 offset 0xDFCE (page 2 starts at absolute 0x10000)
+
+The older 40-byte transform rules start at values_offset instead:
+  values_offset = 1518 (tail+0x5ee)
+  absolute SDPX offset 0x1DFE7
+  page-2 offset 0xDFE7
+```
+
+The installed three onboarding rules use the 90-byte form at record offsets
+`0x5d5`, `0x6eb`, and `0x7f8`. They change AspectRatio from Width to Height and
+leave Scale unchanged. The earlier 40-byte form at values offsets `0x5ee`,
+`0x704`, and `0x811` changed Scale.
+
+## Limits to keep in mind
+
+- Same-length edits only; changing a name, string, or array length shifts every
+  later offset and is not a valid page rule.
+- Rules are tied to the current game build. Re-extract and regenerate after a
+  game update.
+- `ImageWidgetInstance` and `LabelWidgetInstance` class-specific tails,
+  non-empty `Effects`, and the `ColorType` AnyValue payload are not modeled.
+- The installed rules use `AspectRatio_Height`; `Smallest` and `None` are not
+  verified in-game.
+- The full verifier is `tools/verify_phoenix.py`; run it after any tool change.

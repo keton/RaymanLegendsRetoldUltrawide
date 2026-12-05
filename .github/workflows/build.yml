@@ -71,7 +71,15 @@ jobs:
             dist/dinput8_debug.dll
             dist/*.zip
           body: |
-            Rayman Legends Retold Ultrawide Fix ${{ github.ref_name }}.
+            # Rayman Legends Retold Ultrawide Fix ${{ github.ref_name }}.
 
-            The HUD prompt rules are a static 32:9 scale; at 21:9 the prompts
-            are smaller than intended. See the README known issue.
+            ## Limitations
+            * only Steam version supported
+            * tested mostly in 32:9 but coded to support 21:9
+            * pillarboxing is fixed but prompt scaling is manual case by case work. Please let me know if you see a prompt that is too big or stretched.
+            * offline play only. Using modded game client can get you banned in online play. You have been warned.
+            
+            ## Install
+            
+            Copy dinput8.dll next to the game .exe
+
