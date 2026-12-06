@@ -12,8 +12,10 @@ import sys
 import tempfile
 from pathlib import Path
 
-TOOLS = Path(__file__).resolve().parent
-TEST_RULE = TOOLS / "test_rule.py"
+TESTS = Path(__file__).resolve().parent
+TOOLS = TESTS.parent / "tools"
+sys.path.insert(0, str(TOOLS))
+TEST_RULE = TESTS / "test_rule.py"
 
 GOLDEN_PAGE = b"alpha-0123456789-beta-ABCDEFGHIJ-gamma"
 GOLDEN_EXPECTED = b"alpha-abcdefghij-beta-klmnopqrst-gamma"
@@ -44,7 +46,6 @@ def run_cli(page: Path, rules: Path, *extra: str):
 
 
 def check_application() -> None:
-    sys.path.insert(0, str(TOOLS))
     from phoenix import PAGE_SIZE, rule_fits_page
     from test_rule import apply_rules
 
@@ -126,7 +127,6 @@ def check_cli() -> None:
 
 
 def check_golden() -> None:
-    sys.path.insert(0, str(TOOLS))
     from phoenix import PAGE_SIZE
 
     with tempfile.TemporaryDirectory() as temp:
@@ -156,7 +156,7 @@ def check_golden() -> None:
             return subprocess.run(
                 [
                     sys.executable,
-                    str(TOOLS / "test_rules_golden.py"),
+                    str(TESTS / "test_rules_golden.py"),
                     "--manifest", str(manifest),
                     "--rules-dir", str(rules),
                     *extra,

@@ -137,7 +137,7 @@ expect the raw JSON GUID bytes in the baked graph. `myPhoenixCoreVersion`
 ## Rule format
 
 Rules are byte replacements in decompressed pages. The file format and the
-current installed rules are in `rules/README.md`; the generation workflow is
+current installed rules are in `patches/README.md`; the generation workflow is
 in `rule_workflow.md`.
 
 ## Locating a new widget record
@@ -155,7 +155,7 @@ remains useful for inspecting or recreating it.
 5. To reproduce the older form, build the 40-byte `find` and the same with the
    new Scale; base64 both.
 6. Verify the snippet is unique in the page and test with
-   `tools/test_rule.py --page <dump> --rules-dir rules --apply`.
+   `tests/test_rule.py --page <dump> --rules-dir patches --apply`.
 
 ## Asset extraction
 
@@ -166,7 +166,7 @@ Legends Retold fork of Galanthus:
 `./game_assets` is a local symlink to an extraction; it is not part of this
 repository and is absent in CI. Use that fork to unpack a matching game install
 again after a game update. Then run `tools/verify_phoenix.py` (defaults to
-`./game_assets`) and `tools/test_rules_golden.py --assets ./game_assets` against
+`./game_assets`) and `tests/test_rules_golden.py --assets ./game_assets` against
 the new tree, and regenerate rules from the new assets if a page hash changed.
 
 ## External tooling / format family

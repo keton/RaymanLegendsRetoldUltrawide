@@ -76,9 +76,9 @@ Run locally with an extracted tree:
 ```bash
 python3 tools/verify_phoenix.py --assets ./game_assets
 python3 tools/verify_phoenix.py --assets ./game_assets --limit 100
-python3 tools/test_phoenix_synthetic.py
-python3 tools/test_rule_synthetic.py
-python3 tools/test_rules_golden.py --assets ./game_assets
+python3 tests/test_phoenix_synthetic.py
+python3 tests/test_rule_synthetic.py
+python3 tests/test_rules_golden.py --assets ./game_assets
 ```
 
 Expected corpus result: 1,145 assets (1,127 JSON, 18 opaque), 1,583 widgets

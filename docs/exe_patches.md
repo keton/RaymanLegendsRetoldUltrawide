@@ -5,15 +5,15 @@ modified, so there is no backup/restore step and no per-file installer.
 
 ## Standalone table
 
-`exe_aspect.json` in this repo is the source of truth:
+`patches/exe_aspect.json` in this repo is the source of truth:
 
 - exe name and variant description;
 - original and universal SHA-256 values;
 - five sites: file offset, short name, role, before bytes, after bytes;
 - notes about the local `hudcanvas` variant.
 
-`src/exe_aspect_patches.h` is generated from that JSON by
-`tools/bake_exe_patches.py`. `./build.sh` regenerates it before compiling.
+`exe_aspect_patches.h` is generated into `build/linux-mingw/generated/` from that JSON by
+`tools/bake_exe_patches.py`. CMake regenerates it when the JSON changes.
 Do not edit the generated header.
 
 The bytes were originally recovered in the separate Go aspect patcher. This
@@ -31,7 +31,7 @@ repo now carries the standalone record; no external checkout is required.
 
 The cave bytes use relative calls and RIP-relative constants, so the patches
 are position-independent and survive ASLR. The PE mapper
-(`file_offset_to_rva` in `src/dinput8_proxy.c`) converts the file offsets through
+(`file_offset_to_rva` in `src/dinput8_proxy.cpp`) converts the file offsets through
 the section table; nothing assumes the `.tls` delta.
 
 ## States and gating
@@ -51,7 +51,7 @@ The preflight prevents a partially patched image. Known builds:
 | local hudcanvas | `10b05df55cb69d2fa714276f77491ec791494a799104c23fab038b88327e25c7` | universal + extra HUD constant |
 
 The local `hudcanvas` exe has four extra bytes at `0x32DB7A1` / `0x32DB7AE`
-(a HUD aspect constant) that are **not** in `exe_aspect.json`. The DLL treats
+(a HUD aspect constant) that are **not** in `patches/exe_aspect.json`. The DLL treats
 the universal sites as already patched and leaves the extra alone. If that
 extra becomes required, add it as a separate site in the JSON with its own
 before/after and document it here.
@@ -88,8 +88,8 @@ exe site projection call off=1bbe753 rva=1bbf153 before
 
 ## Updating for a new game build
 
-1. Edit `exe_aspect.json`: offsets, before/after bytes, hashes, notes.
-2. Run `./build.sh`. It regenerates `src/exe_aspect_patches.h`, builds both
+1. Edit `patches/exe_aspect.json`: offsets, before/after bytes, hashes, notes.
+2. Run `./build.sh`. It regenerates `build/linux-mingw/generated/exe_aspect_patches.h`, builds both
    DLLs, and runs the tests.
 3. Verify the table independently: apply the JSON `after` bytes to the new
    **original** exe at the JSON file offsets and compare the SHA-256 with
@@ -97,7 +97,7 @@ exe site projection call off=1bbe753 rva=1bbf153 before
 4. Update the hashes and any site notes in this file.
 5. Run the game once and check `exe: aspect ok` and the projection at 32:9.
 
-`tools/test_exe_patch.sh` exercises the PE mapping and apply logic on a
+The `exe_patch` CTest exercises the PE mapping and apply logic on a
 synthetic image, but it cannot validate new bytes against the real exe; step 3
 is the data check.
 
