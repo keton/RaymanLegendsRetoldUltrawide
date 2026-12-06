@@ -1,7 +1,9 @@
 # Phoenix baked graph format (SDPX / PHX*)
 
 Status: reconstructed from the retail Rayman Legends Retold build and verified
-against all 1,145 extracted `.pnxgamedata` assets. The tooling is
+against all 1,145 extracted `.pnxgamedata` assets. All 1,583 widget instances
+are decoded and re-serialized from their parsed fields; the only opaque assets
+are the 18 binary-only font descriptors. The tooling is
 `tools/phoenix_graph.py`; the corpus check is `tools/verify_phoenix.py`. For
 the rule-creation workflow, see `rule_workflow.md`.
 
@@ -26,9 +28,9 @@ With `flags = 1` the first payload is UTF-8 JSON, normally pretty-printed with
 CRLF and padded with `0d 0a 00` to `jsonSize`. Parse it with
 `json.JSONDecoder().raw_decode`; `json.loads` rejects the pad.
 
-With `flags = 0` there is no source JSON; the observed assets are large
-`PHXFD` graphs whose two payload sections are both binary. Their bytes are
-preserved verbatim.
+With `flags = 0` there is no source JSON. The 18 observed assets are all
+`PHXFD` font descriptors (fallback character sets), the largest over 100 MB.
+Their bytes are preserved verbatim.
 
 ## Artifact pairs used for reconstruction
 
@@ -45,8 +47,9 @@ The joined live JSON for the first asset (`work/hits/PHS_HUD_OnboardingPrompt.js
 sha256 `69645e4b...b5819c1`) matches the JSON payload in the extracted SDPX
 file. The three baked widgets sit at values offsets `0x5ee`, `0x704`, and
 `0x811` in the 6518-byte tail; their record offsets are `0x5d5`, `0x6eb`, and
-`0x7f8`. The installed rules use the record offsets. `.fruit` manifests map
-asset names and GUIDs to these baked paths.
+`0x7f8`. The installed rules use the record offsets. The text sidecar
+(`.pnxscene`; schema `phoenix/system/phoenixdata.fruit`) maps the asset name
+to this baked path.
 
 ## Tail header
 
@@ -70,7 +73,7 @@ asset type:
 | `PHXFF` | `FallbackFontAsset` |
 | `PHXLF` | `LocalizedFontAsset` |
 | `PHXBE` | `WidgetTypeTemplate` |
-| `PHXFD` | format-descriptor graph (binary-only) |
+| `PHXFD` | `FontDescriptorAsset` (binary-only font data) |
 
 All observed tails share these eleven bytes at offsets 5..15:
 
@@ -78,11 +81,22 @@ All observed tails share these eleven bytes at offsets 5..15:
 19 05 01 09 01   ce f4 b1 ba f0 1c
 ```
 
-`19 05` matches the reported 25.5 data version used by the scene JSON. Offset
-16 is a small varying byte (4..51 observed) followed by a type table whose
-entries begin with class CRCs. The type table and header are not decoded here.
-They are treated as opaque scaffolding: the root object is located by
-`GUID + class CRC`, and the header is preserved byte-for-byte.
+`19 05` matches the 25.5 data version. Offset 16 starts the type table:
+
+```
+u8                typeCount
+typeCount × {
+  u32             class CRC32
+  16 bytes        class id (stable per class, not the descriptor ObjectID)
+  varint          instance count
+}
+```
+
+The table is ordered, starts with the root and its base classes, and the
+instance counts match the number of objects of each class in the tail (observed
+maximum 503). The 16-byte class id is stable across assets but its derivation
+is still unknown. The eleven bytes at 5..15 and the table are preserved
+byte-for-byte on encode; the root object is located by `GUID + class CRC`.
 
 ## Identifiers
 
@@ -194,7 +208,7 @@ byte after the mask (`valuesOffset` in the library):
 | after | PropertyValues | `PropertyValue[]` |
 | after | GameObjectTemplate | Reference |
 | after | EnumEntry | u32 |
-| after | Effects | array count |
+| after | Effects | `EffectInstance[]` |
 | after | Components | `ComponentInstance[]` |
 | after | NameCrc | u32 = CRC32(Name) |
 | after | Name | String |
@@ -205,13 +219,62 @@ byte after the mask (`valuesOffset` in the library):
 `CurrentGameObject` (ref), and `CurrentEnumValue` (u32).
 `GroupInstance` writes a single `GroupTemplate` ref instead.
 
-`ImageWidgetInstance` and `LabelWidgetInstance` use the same prefix; their
-class-specific tail fields are not decoded yet. Prefix edits still work.
+`ImageWidgetInstance` appends:
+
+| Field | Encoding |
+|---|---|
+| Image | Reference |
+| DynamicImageId | String |
+| TextureFiltering | enum u32 |
+| TextureAddressingMode | enum u32 |
+| UVOffset | Vector2 |
+| UVScale | Vector2 |
+| UVRotation | f32 |
+| UVApplyRotationAfterScale | Bool |
+| DynamicImageSizing | enum u32 |
+| FillMode | enum u32 |
+
+`LabelWidgetInstance` appends:
+
+| Field | Encoding |
+|---|---|
+| Text | String |
+| DisplayedText | String |
+| Html | Bool |
+| VisualsAffectLineHeight | Bool |
+| LocalizationId | String |
+| PostProcessText | Bool |
+| LoadableAssetGroup | Reference |
+| AllowResize | Bool |
+| ResizeAnchor | enum u32 |
+| TextStyle | Reference |
+| AlignmentX | u32 |
+| FlipWhenRTL | Bool |
+| AlignmentY | u32 |
+| LineSpacing | f32 |
+| LetterSpacing | f32 |
+| RelativeOffsetY | f32 |
+| AbsoluteOffsetY | f32 |
+| TextPlane | Vector2 |
+| HorizontalOverflow | u32 |
+| HorizontalSizing | u32 |
+| VerticalOverflow | u32 |
+| VerticalSizing | u32 |
+| MaxCharCountPerLine | f32 |
+| MaxLineCount | f32 |
+| DisplayedOffset | Vector3 |
+| DisplayedSize | Vector2 |
+| BaselineY | f32 |
+| ActiveAreaType | u32 |
+
+`TextSizingFactor` is marked transient in the descriptor and is not serialized
+in the shipped Label records. All four widget classes are now re-serialized
+from parsed fields rather than copied.
 
 ### Enums
 
 The value tables below come from `Object.Enums` in the shipped format
-descriptor and agree with the 291 scene widgets' source JSON where those
+descriptor and agree with the extracted scene widgets' source JSON where those
 widgets use them. `AspectRatio_Height` has no shipped-scene usage; its value is
 descriptor-only.
 
@@ -253,10 +316,40 @@ SoftLight=11, ColorBurn=12, ColorDodge=13, DoNotWrite=14, None=15.
 `MaskMode`: None=0, Inclusive=1, BeginInclusive=3, EndInclusive=5,
 MiddleInclusive=7.
 
-The descriptor is `phoenix/formatdescriptors/25.5.0.json`; its enum
-dictionaries are identical in 25.5.1. `tools/verify_phoenix.py` compares the
-tool's tables against that descriptor so a missing or wrong entry fails the
-corpus check.
+`ImageWidgetInstance::InstanceTextureFiltering`: Nearest=0, Bilinear=1,
+Trilinear=2, Inherited=3.
+
+`ImageWidgetInstance::TextureAddressingMode`: ClampToBorder=0, ClampToEdge=1,
+Repeat=2.
+
+`ImageWidgetInstance::DynamicImageSizing`: PreserveScale=0, PreserveSize=1.
+
+`ImageWidgetInstance::FillMode`: Stretch=0, KeepAspectRatio=1, Cover=2.
+
+`LabelWidgetInstance::ResizeAnchor`: TextBounds=0, InitialBaseline=1.
+
+The descriptor is `phoenix/formatdescriptors/25.5.1.json`; 25.5.0 has the same
+enums and classes but lacks the font-only `MaxBandCount` property.
+`tools/verify_phoenix.py` compares the tool's tables against that descriptor so
+a missing or wrong entry fails the corpus check.
+
+### Format descriptor
+
+`phoenix/formatdescriptors/` ships 24 schema snapshots from 5.4.2 to 25.5.1.
+Each is a Phoenix `FormatDescriptor` graph with classes, base classes, ordered
+properties, property type descriptions, and per-property `IsToolOnly` /
+`IsTransient` flags. It is an authoring/serializer schema, not byte offsets:
+the descriptor has no field offsets or presence masks. Its `ObjectID` GUIDs are
+per-file and are not the 16-byte class id in the tail type table.
+
+For the four widget classes, removing `IsToolOnly` properties and all
+`IsTransient` fields except the serialized `ActivateLayer` and `NameCrc`
+reproduces the observed mask bit counts exactly (31/29/38/56). The descriptor
+is therefore the source of truth for field names and types, while the baked
+bytes are the source of truth for order and offsets.
+
+Older descriptor versions are historical (151 classes/22 enums at 5.x, 175/29
+at 24.0+). Only 25.5.x matches this build's `19 05` tail version.
 
 The installed rules use `AspectRatio_Height`; `Smallest` and `None` are not
 verified in-game here. `Width` is the shipped default on these widgets.
@@ -295,6 +388,21 @@ ComponentTemplate, PropertyName]`:
 01 7b 2f f1 84 <GUID16>    ComponentTemplate reference
 09 01 "PropPivot"          PropertyName, 9 bytes, flags 1
 ```
+
+`EffectInstance` has bitCount 5 and mask `78`; its serialized order is
+`[UniqueId, EffectTemplate, PhoenixDebugName, Images]`:
+
+```
+02 00 01 37 a0 15 05 78
+      ^^^^^^^^^^ CRC32("EffectInstance")
+04 6c 92 47                UniqueId
+01 5c 99 f0 c0 <GUID16>    EffectTemplate reference
+00                         PhoenixDebugName (empty string)
+01 01 0d ec 2c 23 <GUID16> Images: count 1, then one ImageAsset reference
+```
+
+The `Effects` array is a `u8` count followed by that many `EffectInstance`
+records. It appears in 97 Image and 2 Label widgets in the extracted corpus.
 
 ### AnyValue type codes
 
@@ -377,31 +485,49 @@ asset.save("patched.pnxgamedata")
 
 `tools/verify_phoenix.py` checks the extracted corpus:
 
-- 1,145 / 1,145 assets decode and re-encode byte-identically.
-- 1,583 widgets decoded across all asset types.
-- 965 full Container/Group records re-serialized from their parsed fields
-  (not copied) and compared byte-for-byte.
+- 1,145 / 1,145 assets decode and re-encode byte-identically
+  (1,127 JSON-backed, 18 opaque `PHXFD` font descriptors).
+- 1,583 widgets decoded and re-serialized from parsed fields: 689
+  `ContainerWidgetInstance`, 276 `GroupInstance`, 450 `ImageWidgetInstance`,
+  168 `LabelWidgetInstance`.
+- 16,025 type-table entries and 1,127 root object headers decoded.
 - 621 JSON-model round-trips through `to_dict` / `from_dict` / `encode`.
-- Every widget's Position, Pivot, Rotation, Scale, layout enums, AlphaTint,
-  and Visible flag match the source JSON.
-- A one-field AspectRatio edit changes only its four-byte field, and the edited
-  asset decodes back to the new value.
+- Every decoded field matches the source JSON where the JSON serializes it,
+  including Image UV/fill fields, Label text/layout fields, `Effects`,
+  `Components`, and `PropertyValues` counts.
+- A one-field AspectRatio edit changes only its four-byte field; a `UVScale`
+  or `LineSpacing` edit changes only bytes inside that widget record and
+  decodes back to the new value.
 
 No widget record was skipped on the extracted corpus.
 
-## Unknowns
+## Unknowns and deferred scope
 
-- The header type table (offset 16 onward) and the exact role of the common
-  `ce f4 b1 ba f0 1c` bytes.
+Decoded now: SDPX container, type table, root object headers, full widget
+records, `ColorType`, `PropertyValue`, `ComponentInstance`, and
+`EffectInstance`.
+
+Still opaque or deferred:
+
+- The common `ce f4 b1 ba f0 1c` bytes and the derivation of the type table's
+  16-byte class id.
 - Scene-level array glue between widget records. Widget elements are preceded
   by bytes such as `01 eb 13 88 16 02 02`; `0x168813eb` is not CRC32 of a known
   class or property name.
-- Full `ImageWidgetInstance` and `LabelWidgetInstance` tail fields.
-- `Effects` element structure.
+- Root object bodies beyond the header. `SceneTemplate`,
+  `ContainerWidgetTemplate`, `GameObjectTemplate`, `ComponentTemplate`, and
+  `EffectTemplate` bodies are preserved byte-for-byte; their fields are not
+  modeled yet.
+- Data binders, converters, custom-property containers, and animation tracks.
+  These are preserved as part of the opaque root body.
+- Font assets (`PHXFD`, `PHXFT`, `PHXCS`, `PHXFF`, `PHXLF`, `PHXEC`); the 18
+  `PHXFD` descriptors are entirely opaque.
 - The `ColorType` AnyValue payload layout beyond its first object.
-- Full JSON-to-binary synthesis from the game's authoring JSON. The current
-  encoder rebuilds widget records and preserves the opaque header and scene
-  glue; it does not reproduce the baker for arbitrary source JSON.
+- Full JSON-to-binary synthesis from the game's authoring JSON. The encoder
+  rebuilds in-scope objects and preserves the opaque header, root bodies, and
+  scene glue; it does not reproduce the baker for arbitrary source JSON.
+
+See `phoenix_coverage.md` for the per-type status matrix.
 
 ## Tooling
 
