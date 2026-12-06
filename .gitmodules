@@ -1,0 +1,3 @@
+[submodule "external/hooking.patterns"]
+	path = external/hooking.patterns
+	url = https://github.com/ThirteenAG/Hooking.Patterns

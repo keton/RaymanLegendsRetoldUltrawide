@@ -59,8 +59,8 @@ __declspec(dllexport) HRESULT __stdcall DirectInput8Create(void* instance, DWORD
     return (HRESULT)0x80004005;
 }
 
-// Attach: open the log next to the DLL, hook zstd, apply exe patches, load
-// rules. Detach: log the dump counters and how many rules ever matched.
+// Attach: open the log next to the DLL, hook zstd, install the aspect hooks,
+// load rules. Detach: log the dump counters and how many rules ever matched.
 BOOL __stdcall DllMain(HINSTANCE self, DWORD reason, LPVOID reserved) {
     (void)reserved;
     if (reason == DLL_PROCESS_DETACH) {
@@ -69,12 +69,12 @@ BOOL __stdcall DllMain(HINSTANCE self, DWORD reason, LPVOID reserved) {
     }
     if (reason != DLL_PROCESS_ATTACH) return 1;
     g_game_base = (char*)GetModuleHandleW((const WCHAR*)0);
-    if (!is_game_process()) return 1;
+    if (!is_game_process()) { g_game_base = 0; return 1; }
 
     log_open_next_to_module(self);
     log_line(g_banner);
     install_zstd_hook(self);
-    ensure_exe_patches();
+    ensure_aspect_hooks();
     load_rules();
     return 1;
 }

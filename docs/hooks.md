@@ -1,6 +1,7 @@
 # Hooks
 
-Current source: `src/dinput8_proxy.cpp`. It is a `dinput8.dll` proxy: the game
+Current source: `src/main.cpp` (proxy and `DllMain`), `src/zstd_hook.cpp`
+(hook and rule engine). It is a `dinput8.dll` proxy: the game
 already imports `dinput8.dll`, so the DLL loads at process start and forwards
 `DirectInput8Create` to `%SystemRoot%\system32\dinput8.dll`.
 
@@ -13,8 +14,8 @@ Two builds:
 
 `./build.sh` builds both through the `linux-mingw` CMake preset, bakes the
 release rules, and runs the CTest suite (Python synthetic tests plus the C
-rule and exe-patch tests under Wine). `src/dinput8_proxy.cpp` keeps its C shape
-which is compiled as C++17; its DLL entry points are `extern "C"`.
+rule and SafetyHook tests under Wine). The proxy sources keep their C shape
+which is compiled as C++23; its DLL entry points are `extern "C"`.
 
 To use either build, copy it next to `RaymanLegendsRetold_steam.exe` as
 `dinput8.dll`. The release build needs no rules folder; the debug build reads
@@ -30,8 +31,9 @@ page and before the loader/parser consumes the page.
 |---|---|
 | exe | `RaymanLegendsRetold_steam.exe` (Steam build, 446,763,512 B) |
 | base | `GetModuleHandleW(0)` captured in `DllMain` |
-| hook RVA | `0x31d380` |
-| expected prologue | `41 57 41 56 41 54 56 57 55 53 48 83 ec 40` |
+| hook site | found by signature scan; no fixed RVA |
+| signature | `41 57 41 56 41 54 56 57 55 53 48 83 ec 40 44 89 cd 4d 89 c7 89 d3 49 89 ce` (25 bytes at the entry) |
+| current build RVA | `0x31d380`, logged as `hook: zstd ok rva=31d380` |
 | direct callers seen | `+0x46c8e4` (bulk), `+0x2b26a0` |
 | decompression worker | `+0x46c750` |
 
@@ -58,7 +60,7 @@ The worker selects a decompressor from the codec byte:
 | codec | path |
 |---|---|
 | `1` | async/gpu attempt via vtable `[global 0x1486e0880]+0x18`; CPU fallback `0x1402fe960` |
-| `0x13` (19) | direct CPU zstd wrapper `0x31d380` — the SDPX/PHXS pages |
+| `0x13` (19) | direct CPU zstd wrapper at `0x31d380` in the current build — the SDPX/PHXS pages |
 | `0x14` (20) | `0x31d4b0` |
 | `3` | `0x31d520` |
 
@@ -68,6 +70,12 @@ assume the renderer uses it for these pages.
 
 ### Install mechanics
 
+`install_zstd_hook` scans the mapped game image with `hook::pattern` from the
+`external/hooking.patterns` submodule and requires exactly one match. The
+signature is the 14-byte prologue plus the four argument moves at the wrapper
+entry; the prologue alone matches hundreds of functions, the full 25 bytes one.
+The match address is the function entry, so no RVA is assumed.
+
 `install_trampoline_hook` copies the 14 prologue bytes to a `VirtualAlloc` trampoline and
 appends `mov rax, target+14; jmp rax`. The target is overwritten with
 `mov rax, zstd_hook; jmp rax` plus NOP padding. `VirtualProtect` +
@@ -76,31 +84,35 @@ original arguments.
 
 ### Failure mode
 
-`install_zstd_hook` compares the 14 prologue bytes. Any mismatch logs
-`hook: zstd SKIP (unsupported exe build)` and installs nothing; the game runs
-unpatched. This is deliberate: a game update must re-verify the site.
+A scan that does not produce exactly one match logs
+`hook: zstd SKIP (signature matches=N)` and installs nothing; the game runs
+unpatched. This is deliberate: a game update must re-verify the signature.
 
-If the prologue matches but the site cannot be made writable, the log shows
+If the signature matches but the site cannot be made writable, the log shows
 `hook: install failed, VirtualProtect failed` and the trampoline is freed. A
 failed allocation logs `hook: install failed, VirtualAlloc failed`.
 
 ## Supporting the next game patch
 
-1. Check the exe size and SHA-256 against `exe_patches.md`. The universal and
-   `hudcanvas` aspect variants differ only at aspect-constant sites, not at
-   `0x31d380`, so the hook RVA stays valid across those variants.
-2. If the exe changed, find the function at the old RVA. If the 14-byte
-   prologue is gone, search `.tls`/`.trace` for the prologue, or for the
-   wrapper call pattern: a caller that sets `rcx=src`, `edx=srcSize`,
-   `r8=dst`, `r9d=dstSize` and calls the decompressor; the wrapper itself
-   calls the zstd decode with `(ctx, dst, dstCap, src, srcSize)`.
-3. Update the target RVA and the `prologue[14]` array in
-   `install_zstd_hook`. Keep the 14-byte copy length and the trampoline
-   shape; the prologue ends before the first branch.
-4. Rebuild the debug DLL and confirm `hook: zstd ok` in `dinput8_log.txt`.
-5. Confirm the page path: `dumps/json` must contain the SDPX page, and the
+1. The aspect hooks are independent of the zstd hook; see `aspect_hooks.md`
+   if the projection or border fix stops working.
+2. Run `python3 tests/test_signature.py zstd` for the default exe, or add
+   `--exe <path>` for another copy. It reads the signature from
+   `src/zstd_hook.cpp`, rebuilds the mapped image, and prints every match RVA.
+   CTest runs it as `zstd_signature` and skips when game data is absent.
+3. If there is no match, find the function at the old RVA (or through the
+   wrapper call pattern below) and update `zstd_signature` in
+   `install_zstd_hook`. If there is more than one match, extend the signature.
+   Keep the signature inside the entry code and away from RIP-relative
+   displacements, which move with the image layout.
+4. The old function can also be found through a caller that sets `rcx=src`,
+   `edx=srcSize`, `r8=dst`, `r9d=dstSize` and calls the decompressor; the
+   wrapper itself calls the zstd decode with `(ctx, dst, dstCap, src, srcSize)`.
+5. Rebuild the debug DLL and confirm `hook: zstd ok rva=...` in
+   `dinput8_log.txt`.
+6. Confirm the page path: `dumps/json` must contain the SDPX page, and the
    log must show `SDPX page=... json=... tail=...`.
-6. Re-generate rules from the new dump (see `file_formats.md`); the byte
+7. Re-generate rules from the new dump (see `file_formats.md`); the byte
    anchors move with the baked graph, the rule format does not.
 
 ## What is not hooked anymore
@@ -121,21 +133,18 @@ needs them, and then gate them under `DEBUG_BUILD` with bounded logging.
 The IAT hooks were used to map the SDF/DirectStorage path. The active patch
 does not need file I/O hooks; dumps and rules use direct Win32 calls.
 
-## Exe aspect patches
+## Aspect-ratio hooks
 
-The same DLL also applies the universal aspect-ratio fix from
-`patches/exe_aspect.json` in memory, independent of the zstd hook:
+The same DLL applies the universal aspect-ratio fix through three SafetyHook
+mid-hooks, independent of the zstd hook:
 
-- `patches/exe_aspect.json` is the standalone table; the build generates
-  `build/linux-mingw/generated/exe_aspect_patches.h` from it via
-  `tools/bake_exe_patches.py`.
-- `apply_exe_patches` maps the file offsets through the live PE section table,
-  preflights every site, writes only original→universal, and skips unknown
-  builds.
-- Applied in `DllMain`; retried once on the first zstd call for a late
-  unpack/copy.
+- the projection and scale sites scale the `tanf()` result by
+  `aspect * 9/16`;
+- the border site forces the matched `je`.
 
-See `exe_patches.md` for the table, known exe hashes, and the update procedure.
+The hooks are pattern-scanned and installed in `DllMain`, with a retry on the
+first zstd call for a late unpack. See `aspect_hooks.md` for the patterns,
+installation rules, logs, and update procedure.
 
 ## Patching semantics
 
@@ -152,8 +161,12 @@ See `exe_patches.md` for the table, known exe hashes, and the update procedure.
 
 The log is `dinput8_log.txt` next to the DLL and is truncated each run.
 
-- Release: header, hook result, rules list, first match per rule, summary.
-  Target is about 10 lines per run.
+- Release: header, hook result, aspect result, rules list, first match per
+  rule, summary. Target is about 11 lines per run. The hook line is
+  `hook: zstd ok rva=<hex>` or `hook: zstd SKIP (signature matches=N)`. The
+  aspect line is `aspect: ok p=<hex> s=<hex> b=<hex>`. If the `DllMain`
+  attempt fails, the retry logs its `aspect:` line during the first zstd call
+  instead.
 - A release `match:` line uses
   `match: [index] name page=<fnv64> hits=N off=<page offset>`.
 - Debug: adds one `SDPX` line per SDPX page, one `PATCH` line per matching

@@ -1,6 +1,13 @@
 #include "../src/utils.h"
 #include "../src/zstd_hook.h"
+#include "../src/main.h"
+#include "../src/aspect_ratio_fix.h"
 #include <string.h>
+
+// zstd_hook.cpp owns the rule engine but also references the hook stack. Stub
+// those two symbols so this test does not link SafetyHook or Zydis.
+char* game_image_base(void) { return 0; }
+void ensure_aspect_hooks(void) { }
 
 // Literal ASCII search over a page, the same primitive the proxy uses.
 static int contains_text(const unsigned char* page, unsigned int len, const char* text) {
