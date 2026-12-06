@@ -53,3 +53,6 @@ game_data/
 game_assets/
 game_data
 game_assets
+
+# cmake build tree
+build/

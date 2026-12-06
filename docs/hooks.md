@@ -1,6 +1,6 @@
 # Hooks
 
-Current source: `src/dinput8_proxy.c`. It is a `dinput8.dll` proxy: the game
+Current source: `src/dinput8_proxy.cpp`. It is a `dinput8.dll` proxy: the game
 already imports `dinput8.dll`, so the DLL loads at process start and forwards
 `DirectInput8Create` to `%SystemRoot%\system32\dinput8.dll`.
 
@@ -11,8 +11,10 @@ Two builds:
 | `bin/dinput8.dll` (release) | baked from `rules/*.rule` | none | short |
 | `bin/dinput8_debug.dll` (debug) | `rules\*.rule` next to the DLL | `dumps/json`, `dumps/bin`, `dumps/patched` | detailed |
 
-`./build.sh` builds both, bakes the release rules, and runs the Python
-synthetic rule test plus the C rule and exe-patch tests under Wine.
+`./build.sh` builds both through the `linux-mingw` CMake preset, bakes the
+release rules, and runs the CTest suite (Python synthetic tests plus the C
+rule and exe-patch tests under Wine). `src/dinput8_proxy.cpp` keeps its C shape
+which is compiled as C++17; its DLL entry points are `extern "C"`.
 
 To use either build, copy it next to `RaymanLegendsRetold_steam.exe` as
 `dinput8.dll`. The release build needs no rules folder; the debug build reads

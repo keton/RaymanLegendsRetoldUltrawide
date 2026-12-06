@@ -1,8 +1,8 @@
 # CI
 
 Workflow: `.github/workflows/build.yml`. It runs on Ubuntu, cross-compiles the
-two Windows DLLs with clang + mingw-w64, runs the Python synthetic rule test,
-and runs both C tests under Wine.
+two Windows DLLs with clang + mingw-w64 through CMake, and runs the CTest
+suite: the Python synthetic rule tests plus the C tests under Wine.
 
 ## Triggers
 
@@ -46,11 +46,38 @@ rules/
 Branch artifacts are retained 90 days. Tag releases attach the two DLLs and
 the zip; the draft keeps the same files permanently once published.
 
+## Build system
+
+CMake 3.21+ with the `linux-mingw` preset:
+
+- `cmake/toolchains/mingw-x86_64.cmake` sets the Windows target and the
+  clang cross compiler, and finds the mingw headers/libraries on both the
+  Fedora `sys-root/mingw` and Debian/Ubuntu layouts.
+- `CMakePresets.json` fixes the build directory (`build/linux-mingw`) and the
+  `Release` build type.
+- `CMakeLists.txt` builds `bin/dinput8.dll` and `bin/dinput8_debug.dll` and
+  generates `src/rules_baked.h` and `src/exe_aspect_patches.h` as build
+  outputs when their inputs change.
+- `src/dinput8_proxy.cpp` keeps its C shape but is compiled as C++17; the DLL
+  entry points are inside an `extern "C"` block.
+- The rule/exe-patch tests are built by CMake and run by CTest under Wine
+  (`CROSSCOMPILING_EMULATOR` on the test targets). The Python tests are CTest
+  entries too. `build.sh` is only a preset wrapper.
+
 ## Local reproduction
 
 ```
 ./build.sh                      # version 1.0
 APP_VERSION=v1.2.3 ./build.sh   # tag-like version
+```
+
+`build.sh` runs `cmake --preset linux-mingw`, builds, runs CTest, and prints
+the DLL hashes. The same steps can be run directly:
+
+```
+cmake --preset linux-mingw
+cmake --build --preset linux-mingw
+ctest --preset linux-mingw
 ```
 
 The build auto-detects the mingw header and import library path for Fedora
@@ -60,11 +87,12 @@ statically; their only DLL imports are `KERNEL32.dll` and `msvcrt.dll`.
 
 ## Rule tests
 
-`build.sh` runs `tools/test_rule_synthetic.py` before the C tests. It builds a
-synthetic page from authored rule bytes and covers independent rules,
-overlapping rules in both orders, a no-match rule, the page-fit check used to
-reject an anchor that crosses a 64 KiB page boundary, and the golden runner
-against an authored asset tree. It needs no game data.
+CTest runs `tools/test_rule_synthetic.py` (and `tools/test_phoenix_synthetic.py`)
+next to the C tests. The rule test builds a synthetic page from authored rule
+bytes and covers independent rules, overlapping rules in both orders, a
+no-match rule, the page-fit check used to reject an anchor that crosses a
+64 KiB page boundary, and the golden runner against an authored asset tree.
+It needs no game data.
 
 The real-page golden test is local-only. Point it at the extracted asset tree:
 

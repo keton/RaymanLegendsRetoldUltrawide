@@ -1,4 +1,4 @@
-#include "../src/dinput8_proxy.c"
+#include "../src/dinput8_proxy.cpp"
 
 // Builds a synthetic mapped image with one section (raw 0, virtual 0x1000),
 // places the table's "before" bytes at the mapped offsets, then applies the

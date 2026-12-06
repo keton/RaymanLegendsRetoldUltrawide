@@ -613,6 +613,10 @@ static int install_zstd_hook(void) {
     return 1;
 }
 
+#ifdef __cplusplus
+extern "C" {
+#endif
+
 // Exported proxy: load the real system dinput8.dll once and forward the call.
 __declspec(dllexport) HRESULT __stdcall DirectInput8Create(void* instance, DWORD version, const void* iid, void** out, void* outer) {
     typedef HRESULT (__stdcall *direct_input_create_fn)(void*, DWORD, const void*, void**, void*);
@@ -673,3 +677,7 @@ BOOL __stdcall DllMain(HINSTANCE self, DWORD reason, LPVOID reserved) {
     load_rules();
     return 1;
 }
+
+#ifdef __cplusplus
+}
+#endif

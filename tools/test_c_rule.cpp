@@ -1,6 +1,6 @@
-#include "../src/dinput8_proxy.c"
+#include "../src/dinput8_proxy.cpp"
 
-// Load page.json, the single-rule fixture written by test_c_rule.sh.
+// Load page.json, the single-rule fixture written by the c_rule CTest.
 static int read_page_file(unsigned char** out, DWORD* out_len) {
     HANDLE file = CreateFileW(L"page.json", GENERIC_READ, FILE_SHARE_READ, 0, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, 0);
     if (!file || file == INVALID_HANDLE_VALUE) return 0;

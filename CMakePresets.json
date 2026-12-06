@@ -1,0 +1,26 @@
+{
+  "version": 3,
+  "cmakeMinimumRequired": { "major": 3, "minor": 21, "patch": 0 },
+  "configurePresets": [
+    {
+      "name": "linux-mingw",
+      "displayName": "Linux to Windows x86_64 (clang + mingw-w64)",
+      "binaryDir": "${sourceDir}/build/linux-mingw",
+      "toolchainFile": "${sourceDir}/cmake/toolchains/mingw-x86_64.cmake",
+      "cacheVariables": { "CMAKE_BUILD_TYPE": "Release" }
+    }
+  ],
+  "buildPresets": [
+    {
+      "name": "linux-mingw",
+      "configurePreset": "linux-mingw"
+    }
+  ],
+  "testPresets": [
+    {
+      "name": "linux-mingw",
+      "configurePreset": "linux-mingw",
+      "output": { "outputOnFailure": true }
+    }
+  ]
+}

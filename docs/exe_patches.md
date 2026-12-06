@@ -13,7 +13,7 @@ modified, so there is no backup/restore step and no per-file installer.
 - notes about the local `hudcanvas` variant.
 
 `src/exe_aspect_patches.h` is generated from that JSON by
-`tools/bake_exe_patches.py`. `./build.sh` regenerates it before compiling.
+`tools/bake_exe_patches.py`. CMake regenerates it when the JSON changes.
 Do not edit the generated header.
 
 The bytes were originally recovered in the separate Go aspect patcher. This
@@ -31,7 +31,7 @@ repo now carries the standalone record; no external checkout is required.
 
 The cave bytes use relative calls and RIP-relative constants, so the patches
 are position-independent and survive ASLR. The PE mapper
-(`file_offset_to_rva` in `src/dinput8_proxy.c`) converts the file offsets through
+(`file_offset_to_rva` in `src/dinput8_proxy.cpp`) converts the file offsets through
 the section table; nothing assumes the `.tls` delta.
 
 ## States and gating
@@ -97,7 +97,7 @@ exe site projection call off=1bbe753 rva=1bbf153 before
 4. Update the hashes and any site notes in this file.
 5. Run the game once and check `exe: aspect ok` and the projection at 32:9.
 
-`tools/test_exe_patch.sh` exercises the PE mapping and apply logic on a
+The `exe_patch` CTest exercises the PE mapping and apply logic on a
 synthetic image, but it cannot validate new bytes against the real exe; step 3
 is the data check.
 
