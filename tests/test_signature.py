@@ -18,7 +18,7 @@ from pe_image import DEFAULT_EXE, ROOT, find_matches, mapped_image, parse_patter
 CHECKS = {
     "aspect": (
         "src/aspect_ratio_fix.cpp",
-        ("projection_pattern", "scale_pattern", "border_pattern"),
+        ("projection_pattern", "scale_pattern", "border_pattern", "game_camera_pattern"),
     ),
     "zstd": ("src/zstd_hook.cpp", ("zstd_signature",)),
 }

@@ -1,6 +1,6 @@
 # Aspect-ratio hooks
 
-The DLL applies the universal aspect-ratio fix with three SafetyHook mid-hooks.
+The DLL applies the universal aspect-ratio fix with four SafetyHook mid-hooks.
 The game exe is not modified on disk, there is no fixed offset table, and no
 code caves are written.
 
@@ -15,6 +15,7 @@ leaves the game unpatched.
 | projection | `c5 fa 10 0d ? ? ? ? c5 f2 5e d0 c5 ea 59 9e 04 01 00 00` | `0x1bbf153` |
 | scale | `c5 fa 59 ee c5 52 5e 8e 04 01 00 00` | `0x1bbf7d0` |
 | border (je at +4) | `83 79 0c 00 74 4b 48 83 c1 0c e8 ? ? ? ? c5 fa 7e 46 20` | `0x45574eb` |
+| game camera (at +16) | `c5 fa 10 8e bc 00 00 00 c5 fa 10 96 c0 00 00 00 c5 fa 11 7c 24 20 48 89 d9 c5 f8 28 de e8` | `0xbdf382` |
 
 `?` is one wildcard byte in `hooking.patterns`.
 
@@ -28,6 +29,24 @@ leaves the game unpatched.
   the corrected values.
 - border: the original patch turned `je` into `jmp`. The callback sets ZF, so
   the hooked `je` always branches.
+- game camera: the site loads the engine game camera's FOV and aspect from
+  `[rsi+0xbc]` and `[rsi+0xc0]`. The callback replaces a 16:9 aspect with the
+  window aspect and leaves the FOV alone, so this camera's projection agrees
+  with the widened render projection.
+
+The projection and scale callbacks run only when the camera aspect matches the
+window aspect. Shadow, light, UI, and reflection cameras have their own aspect
+(a square shadow map is 1.0); widening them corrupts shadows. The window
+aspect is read from the largest visible window of the game process and cached
+for 500 ms. Before the window exists, the aspect fix stays off; the projection
+is recomputed every frame, so the first rendered frame is not affected.
+
+The game camera keeps a hardcoded 16:9 aspect even when the render camera uses
+the window aspect. RT shadows and the denoiser read the game camera, so leaving
+it at 16:9 makes their projection disagree with the visible render and produces
+the blocky shadow artefacts. The game-camera hook moves that camera to the
+window aspect; the render FOV fix already preserves the 16:9 vertical field of
+view, so the two projections then match.
 
 SafetyHook copies and relocates the replaced instructions, including
 RIP-relative operands, so no hand-written trampoline or code cave is needed.
@@ -39,18 +58,18 @@ retried on the first zstd decompression. The vendored SafetyHook patches code
 under a vectored-exception trap instead of suspending threads, so the first
 attempt is safe under the loader lock; the retry only covers a packer that
 decrypts or copies the code after `DllMain`. The zstd signature scan
-immediately before it has already faulted the image pages in, so the three
+immediately before it has already faulted the image pages in, so the four
 pattern passes reuse those pages.
 
-The three hooks are created disabled. If all patterns matched and every hook
+The four hooks are created disabled. If all patterns matched and every hook
 was created, they are enabled together; on any failure the partial set is
 destroyed and the game runs unpatched.
 
 Log lines:
 
 ```
-aspect: ok p=<hex> s=<hex> b=<hex>
-aspect: skipped (matches p=<n> s=<n> b=<n>)
+aspect: ok p=<hex> s=<hex> b=<hex> g=<hex>
+aspect: skipped (matches p=<n> s=<n> b=<n> g=<n>)
 aspect: skipped (hook creation failed)
 ```
 
@@ -63,8 +82,9 @@ aspect: skipped (hook creation failed)
 2. If a pattern no longer matches, locate the new site and update the pattern
    in `src/aspect_ratio_fix.cpp`. Keep RIP-relative and call displacements as
    `?` wildcards; the surrounding opcodes are the stable part.
-3. Rebuild and check `aspect: ok p=... s=... b=...` in `dinput8_log.txt`.
-4. Confirm the projection at 32:9 and the border behaviour in game.
+3. Rebuild and check `aspect: ok p=... s=... b=... g=...` in
+   `dinput8_log.txt`.
+4. Confirm the projection at 32:9, the border behaviour, and shadows in game.
 
 ## SafetyHook source
 
@@ -83,5 +103,10 @@ in the mingw `libstdc++.a`, which the linker reports as a duplicate section.
 - These are compiler-generated sequences. A real recompile can change them,
   especially the register allocation around `tanf()`. The wildcarded site
   patterns survive layout changes but not changed instruction selection.
+- The window-aspect guard uses the client rect of the largest visible window
+  in the game process. A borderless fullscreen window is required for a
+  meaningful value; a minimized or zero-size window leaves the fix off for
+  those frames.
+- The fix targets 16:9 and wider. Narrower aspects are not converted.
 - The border hook assumes the matched `je` is the only branch that needs
   forcing; the 20-byte pattern keeps it anchored to the right comparison.

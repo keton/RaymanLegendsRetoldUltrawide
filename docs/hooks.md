@@ -135,12 +135,14 @@ does not need file I/O hooks; dumps and rules use direct Win32 calls.
 
 ## Aspect-ratio hooks
 
-The same DLL applies the universal aspect-ratio fix through three SafetyHook
+The same DLL applies the universal aspect-ratio fix through four SafetyHook
 mid-hooks, independent of the zstd hook:
 
 - the projection and scale sites scale the `tanf()` result by
-  `aspect * 9/16`;
-- the border site forces the matched `je`.
+  `aspect * 9/16` when the camera aspect matches the window;
+- the border site forces the matched `je`;
+- the game-camera site moves a hardcoded 16:9 game camera to the window
+  aspect so RT shadows and the denoiser use the same projection.
 
 The hooks are pattern-scanned and installed in `DllMain`, with a retry on the
 first zstd call for a late unpack. See `aspect_hooks.md` for the patterns,
@@ -164,9 +166,9 @@ The log is `dinput8_log.txt` next to the DLL and is truncated each run.
 - Release: header, hook result, aspect result, rules list, first match per
   rule, summary. Target is about 11 lines per run. The hook line is
   `hook: zstd ok rva=<hex>` or `hook: zstd SKIP (signature matches=N)`. The
-  aspect line is `aspect: ok p=<hex> s=<hex> b=<hex>`. If the `DllMain`
-  attempt fails, the retry logs its `aspect:` line during the first zstd call
-  instead.
+  aspect line is `aspect: ok p=<hex> s=<hex> b=<hex> g=<hex>`. If the
+  `DllMain` attempt fails, the retry logs its `aspect:` line during the first
+  zstd call instead.
 - A release `match:` line uses
   `match: [index] name page=<fnv64> hits=N off=<page offset>`.
 - Debug: adds one `SDPX` line per SDPX page, one `PATCH` line per matching
