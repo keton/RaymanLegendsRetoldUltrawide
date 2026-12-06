@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
-"""Generate src/exe_aspect_patches.h from exe_aspect.json.
+"""Generate the exe aspect patch header from exe_aspect.json.
 
 The JSON is the standalone source of truth in this repo. Edit it, then run
-this tool (or ./build.sh). No external checkout is required.
+this tool (CMake runs it during the build). No external checkout is required.
 """
 import json
 import sys

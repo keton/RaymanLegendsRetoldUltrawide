@@ -18,8 +18,10 @@ endif()
 
 set(SRC_DIR "${CMAKE_CURRENT_SOURCE_DIR}/src")
 set(TOOLS_DIR "${CMAKE_CURRENT_SOURCE_DIR}/tools")
-set(RULES_HEADER "${SRC_DIR}/rules_baked.h")
-set(EXE_PATCHES_HEADER "${SRC_DIR}/exe_aspect_patches.h")
+set(GENERATED_DIR "${CMAKE_CURRENT_BINARY_DIR}/generated")
+file(MAKE_DIRECTORY "${GENERATED_DIR}")
+set(RULES_HEADER "${GENERATED_DIR}/rules_baked.h")
+set(EXE_PATCHES_HEADER "${GENERATED_DIR}/exe_aspect_patches.h")
 
 file(GLOB RULE_FILES CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/rules/*.rule")
 add_custom_command(
@@ -44,6 +46,7 @@ function(add_proxy_dll target output_name debug_build)
     PREFIX ""
     RUNTIME_OUTPUT_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}/bin"
     ARCHIVE_OUTPUT_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/lib")
+  target_include_directories(${target} PRIVATE "${GENERATED_DIR}")
   target_compile_definitions(${target} PRIVATE
     DEBUG_BUILD=${debug_build} APP_VERSION="${APP_VERSION}")
   target_link_options(${target} PRIVATE -static-libgcc -static-libstdc++)
@@ -64,6 +67,7 @@ add_executable(test_c_rule
 set_target_properties(test_c_rule PROPERTIES
   RUNTIME_OUTPUT_DIRECTORY "${TEST_DIR}"
   CROSSCOMPILING_EMULATOR wine)
+target_include_directories(test_c_rule PRIVATE "${GENERATED_DIR}")
 target_compile_definitions(test_c_rule PRIVATE DEBUG_BUILD=1 APP_VERSION="${APP_VERSION}")
 
 add_executable(test_exe_patch
@@ -71,6 +75,7 @@ add_executable(test_exe_patch
 set_target_properties(test_exe_patch PROPERTIES
   RUNTIME_OUTPUT_DIRECTORY "${TEST_DIR}"
   CROSSCOMPILING_EMULATOR wine)
+target_include_directories(test_exe_patch PRIVATE "${GENERATED_DIR}")
 target_compile_definitions(test_exe_patch PRIVATE DEBUG_BUILD=0 APP_VERSION="${APP_VERSION}")
 
 add_test(NAME c_rule COMMAND test_c_rule WORKING_DIRECTORY "${TEST_DIR}")

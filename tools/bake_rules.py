@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Bake text .rule files into src/rules_baked.h for the release DLL.
+"""Bake text .rule files into the rules_baked.h header for the release DLL.
 
 The .rule files stay the source of truth in the repo. This tool validates
 them and emits C byte arrays so the release build needs no rules folder.

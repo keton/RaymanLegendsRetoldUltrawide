@@ -24,7 +24,8 @@ replace=<base64 of the bytes to write>
 - Lines starting with `#` and blank lines are ignored.
 - The debug DLL loads `rules\*.rule` next to the DLL.
 - The release DLL bakes these files at build time via `tools/bake_rules.py`
-  into `src/rules_baked.h`; it does not read the folder.
+  into the build tree (`build/linux-mingw/generated/rules_baked.h`); it does not
+  read the folder.
 
 A rule must match inside one decompressed page; `phoenix_graph.py rule` refuses
 an anchor that crosses the 64 KiB page boundary.

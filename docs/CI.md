@@ -56,7 +56,7 @@ CMake 3.21+ with the `linux-mingw` preset:
 - `CMakePresets.json` fixes the build directory (`build/linux-mingw`) and the
   `Release` build type.
 - `CMakeLists.txt` builds `bin/dinput8.dll` and `bin/dinput8_debug.dll` and
-  generates `src/rules_baked.h` and `src/exe_aspect_patches.h` as build
+  generates `rules_baked.h` and `exe_aspect_patches.h` under `build/linux-mingw/generated/` as build
   outputs when their inputs change.
 - `src/dinput8_proxy.cpp` keeps its C shape but is compiled as C++17; the DLL
   entry points are inside an `extern "C"` block.

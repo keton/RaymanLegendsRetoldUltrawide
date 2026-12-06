@@ -126,8 +126,9 @@ does not need file I/O hooks; dumps and rules use direct Win32 calls.
 The same DLL also applies the universal aspect-ratio fix from
 `exe_aspect.json` in memory, independent of the zstd hook:
 
-- `exe_aspect.json` is the standalone table; `src/exe_aspect_patches.h` is
-  generated from it by `tools/bake_exe_patches.py`.
+- `exe_aspect.json` is the standalone table; the build generates
+  `build/linux-mingw/generated/exe_aspect_patches.h` from it via
+  `tools/bake_exe_patches.py`.
 - `apply_exe_patches` maps the file offsets through the live PE section table,
   preflights every site, writes only original→universal, and skips unknown
   builds.

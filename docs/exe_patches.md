@@ -12,7 +12,7 @@ modified, so there is no backup/restore step and no per-file installer.
 - five sites: file offset, short name, role, before bytes, after bytes;
 - notes about the local `hudcanvas` variant.
 
-`src/exe_aspect_patches.h` is generated from that JSON by
+`exe_aspect_patches.h` is generated into `build/linux-mingw/generated/` from that JSON by
 `tools/bake_exe_patches.py`. CMake regenerates it when the JSON changes.
 Do not edit the generated header.
 
@@ -89,7 +89,7 @@ exe site projection call off=1bbe753 rva=1bbf153 before
 ## Updating for a new game build
 
 1. Edit `exe_aspect.json`: offsets, before/after bytes, hashes, notes.
-2. Run `./build.sh`. It regenerates `src/exe_aspect_patches.h`, builds both
+2. Run `./build.sh`. It regenerates `build/linux-mingw/generated/exe_aspect_patches.h`, builds both
    DLLs, and runs the tests.
 3. Verify the table independently: apply the JSON `after` bytes to the new
    **original** exe at the JSON file offsets and compare the SHA-256 with
