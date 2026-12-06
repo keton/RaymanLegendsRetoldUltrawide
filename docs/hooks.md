@@ -14,8 +14,8 @@ Two builds:
 
 `./build.sh` builds both through the `linux-mingw` CMake preset, bakes the
 release rules, and runs the CTest suite (Python synthetic tests plus the C
-rule and exe-patch tests under Wine). The proxy sources keep their C shape
-which is compiled as C++17; its DLL entry points are `extern "C"`.
+rule and SafetyHook tests under Wine). The proxy sources keep their C shape
+which is compiled as C++23; its DLL entry points are `extern "C"`.
 
 To use either build, copy it next to `RaymanLegendsRetold_steam.exe` as
 `dinput8.dll`. The release build needs no rules folder; the debug build reads
@@ -94,10 +94,9 @@ failed allocation logs `hook: install failed, VirtualAlloc failed`.
 
 ## Supporting the next game patch
 
-1. Check the exe size and SHA-256 against `exe_patches.md`. The universal and
-   `hudcanvas` aspect variants differ only at aspect-constant sites, so they do
-   not affect the hook signature.
-2. Run `python3 tests/test_zstd_signature.py` for the default exe, or
+1. The aspect hooks are independent of the zstd hook; see `aspect_hooks.md`
+   if the projection or border fix stops working.
+2. Run `python3 tests/test_signature.py zstd` for the default exe, or add
    `--exe <path>` for another copy. It reads the signature from
    `src/zstd_hook.cpp`, rebuilds the mapped image, and prints every match RVA.
    CTest runs it as `zstd_signature` and skips when game data is absent.
@@ -134,21 +133,18 @@ needs them, and then gate them under `DEBUG_BUILD` with bounded logging.
 The IAT hooks were used to map the SDF/DirectStorage path. The active patch
 does not need file I/O hooks; dumps and rules use direct Win32 calls.
 
-## Exe aspect patches
+## Aspect-ratio hooks
 
-The same DLL also applies the universal aspect-ratio fix from
-`patches/exe_aspect.json` in memory, independent of the zstd hook:
+The same DLL applies the universal aspect-ratio fix through three SafetyHook
+mid-hooks, independent of the zstd hook:
 
-- `patches/exe_aspect.json` is the standalone table; the build generates
-  `build/linux-mingw/generated/exe_aspect_patches.h` from it via
-  `tools/bake_exe_patches.py`.
-- `apply_exe_patches` maps the file offsets through the live PE section table,
-  preflights every site, writes only original→universal, and skips unknown
-  builds.
-- Applied in `DllMain`; retried once on the first zstd call for a late
-  unpack/copy.
+- the projection and scale sites scale the `tanf()` result by
+  `aspect * 9/16`;
+- the border site forces the matched `je`.
 
-See `exe_patches.md` for the table, known exe hashes, and the update procedure.
+The hooks are pattern-scanned and installed in `DllMain`, with a retry on the
+first zstd call for a late unpack. See `aspect_hooks.md` for the patterns,
+installation rules, logs, and update procedure.
 
 ## Patching semantics
 
@@ -165,9 +161,12 @@ See `exe_patches.md` for the table, known exe hashes, and the update procedure.
 
 The log is `dinput8_log.txt` next to the DLL and is truncated each run.
 
-- Release: header, hook result, rules list, first match per rule, summary.
-  Target is about 10 lines per run. The hook line is `hook: zstd ok rva=<hex>`
-  or `hook: zstd SKIP (signature matches=N)`.
+- Release: header, hook result, aspect result, rules list, first match per
+  rule, summary. Target is about 11 lines per run. The hook line is
+  `hook: zstd ok rva=<hex>` or `hook: zstd SKIP (signature matches=N)`. The
+  aspect line is `aspect: ok p=<hex> s=<hex> b=<hex>`. If the `DllMain`
+  attempt fails, the retry logs its `aspect:` line during the first zstd call
+  instead.
 - A release `match:` line uses
   `match: [index] name page=<fnv64> hits=N off=<page offset>`.
 - Debug: adds one `SDPX` line per SDPX page, one `PATCH` line per matching

@@ -1,10 +1,12 @@
-// Static patches to aspect-ratio constants in the game exe image.
+// Pattern-located aspect-ratio hooks.
 #pragma once
 
-// Preflight every site and patch the ones that still hold the original bytes.
-// Returns 0 when the image is a different build or a write failed.
-int apply_exe_patches(char* image);
+// Scale the tan() result to the 16:9 reference: tan * aspect * 9/16. Both
+// hooked sites expect this value; 16:9 is a no-op and 32:9 doubles it.
+static inline float aspect_reference_tan(float tan_value, float aspect) {
+    return tan_value * aspect * (9.0f / 16.0f);
+}
 
-// Apply the patches once, retrying at most twice. Safe under a lock because
-// the first zstd call can race with the attach attempt.
-void ensure_exe_patches(void);
+// Install the projection, scale, and border hooks once. Called from DllMain
+// and retried from the zstd hook for a packer that decrypts code late.
+void ensure_aspect_hooks(void);

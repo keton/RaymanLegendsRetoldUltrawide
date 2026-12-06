@@ -1,7 +1,7 @@
 # Patches
 
-This folder holds the `.rule` patches and `exe_aspect.json`, the exe aspect
-patch table. Copy the whole folder next to `dinput8.dll` for a debug build.
+This folder holds the `.rule` patches. Copy the whole folder next to
+`dinput8.dll` for a debug build.
 
 One rule per `.rule` file: base64 `find=` and `replace=` lines plus comments.
 The asset format, field offsets, and enum values are in

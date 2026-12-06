@@ -290,7 +290,7 @@ typedef long long (__stdcall *zstd_decompress_fn)(void*, unsigned int, void*, un
 // trampoline, then patch the decompressed page in place.
 static long long __stdcall zstd_hook(void* src, unsigned int src_size, void* dst, unsigned int dst_size,
                                      void* zstd_arg1, void* zstd_arg2, void* zstd_arg3) {
-    ensure_exe_patches();
+    ensure_aspect_hooks();
     long long result = ((zstd_decompress_fn)g_zstd_trampoline)(src, src_size, dst, dst_size, zstd_arg1, zstd_arg2, zstd_arg3);
     // dst_size is the destination capacity; the return value is the decompressed
     // byte count. A negative result is a zstd error, so treat it as a full page.

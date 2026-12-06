@@ -51,24 +51,38 @@ populated from the repo's `patches/*.rule`.
 
 ## Build system
 
-CMake 3.21+ with the `linux-mingw` preset:
+CMake 3.28+ with the `linux-mingw` preset:
 
-- `cmake/toolchains/mingw-x86_64.cmake` sets the Windows target and the
-  clang cross compiler, and finds the mingw headers/libraries on both the
+- `cmake/toolchains/mingw-x86_64.cmake` sets the Windows target, the clang C
+  and C++ cross compilers, and finds the mingw headers/libraries on both the
   Fedora `sys-root/mingw` and Debian/Ubuntu layouts.
 - `CMakePresets.json` fixes the build directory (`build/linux-mingw`) and the
   `Release` build type.
 - `CMakeLists.txt` builds `bin/dinput8.dll` and `bin/dinput8_debug.dll` and
-  generates `rules_baked.h` and `exe_aspect_patches.h` under
-  `build/linux-mingw/generated/` from `patches/*.rule` and
-  `patches/exe_aspect.json` when their inputs change.
-- `src/dinput8_proxy.cpp` keeps its C shape but is compiled as C++17; the DLL
-  entry points are inside an `extern "C"` block.
-- The rule/exe-patch tests are built by CMake and run by CTest under Wine
-  (`CROSSCOMPILING_EMULATOR` on the test targets). The Python tests are CTest
-  entries too. Test sources and the golden manifest live in `tests/`
-  (`tests/data/`); they import shared code from `tools/`. `build.sh` is only
-  a preset wrapper.
+  generates `rules_baked.h` under `build/linux-mingw/generated/` from
+  `patches/*.rule`.
+- `src/main.cpp` keeps its C shape but is compiled as C++23; the DLL entry
+  points are inside an `extern "C"` block.
+- `external/hooking.patterns` is a submodule. CMake compiles a build-tree copy
+  whose unguarded `#define NOMINMAX` is wrapped in `#ifndef` (libstdc++ already
+  defines it as 1), so the submodule checkout stays pristine. Configure fails
+  loudly if the upstream file changes and the patch no longer applies.
+- `external/safetyhook` is the vendored v0.7.0 amalgamated release with Zydis
+  (`safetyhook.cpp`, `safetyhook.hpp`, `Zydis.c`, `Zydis.h`), compiled directly
+  into the DLL. Its `NOMINMAX` defines are guarded locally and the source is
+  compiled with `-fno-exceptions`; see `external/safetyhook/README.md`.
+- The C tests (`c_rule`, `safetyhook`) run under Wine
+  (`CROSSCOMPILING_EMULATOR` on the test targets). The Python tests
+  (`rule_synthetic`, `phoenix_synthetic`, `zstd_signature`, `aspect_signature`)
+  import shared code from `tests/`. `build.sh` is only a preset wrapper.
+
+## Signature tests
+
+`zstd_signature` and `aspect_signature` are local-only. They rebuild the
+game's mapped PE image and require one match per hook signature; without
+`./game_data` they print `SKIP` and exit 0. `safetyhook` is a synthetic
+Windows test that checks MidHook can modify XMM registers and flags under
+Wine.
 
 ## Local reproduction
 
@@ -114,13 +128,14 @@ Without a page or an assets tree it prints `SKIP` and exits 0, so public CI
 never needs game data. The manifest contains only hashes and offsets, no page
 bytes.
 
-The zstd hook signature check is local-only for the same reason. CTest runs
-`tests/test_zstd_signature.py`; it reads the signature from
-`src/zstd_hook.cpp`, rebuilds the game exe's mapped image, and requires exactly
-one match. Without `./game_data` it prints `SKIP` and exits 0:
+The hook signature checks are local-only for the same reason. CTest runs
+`tests/test_signature.py` as `zstd_signature` and `aspect_signature`; it reads
+the patterns from `src/zstd_hook.cpp` and `src/aspect_ratio_fix.cpp`, rebuilds
+the game exe's mapped image, and requires exactly one match per pattern.
+Without `./game_data` it prints `SKIP` and exits 0:
 
 ```
-python3 tests/test_zstd_signature.py [--exe path/to/RaymanLegendsRetold_steam.exe]
+python3 tests/test_signature.py zstd|aspect [--exe path/to/RaymanLegendsRetold_steam.exe]
 ```
 
 ## Releasing
