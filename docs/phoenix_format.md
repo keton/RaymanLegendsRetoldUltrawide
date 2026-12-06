@@ -1,8 +1,9 @@
 # Phoenix baked graph format (SDPX / PHX*)
 
 Status: reconstructed from the retail Rayman Legends Retold build. Per-type
-coverage and corpus counts live in `phoenix_coverage.md`; the tooling is
-`tools/phoenix_graph.py` and the corpus check is `tools/verify_phoenix.py`.
+coverage and corpus counts live in `phoenix_coverage.md`; the command-line
+tools are `tools/phoenix_graph.py` and `tools/verify_phoenix.py`, backed by the
+library in `tools/phoenix/`.
 For the rule-creation workflow, see `rule_workflow.md`.
 
 The source JSON inside an SDPX asset is authoring data. The retail runtime
@@ -480,7 +481,7 @@ References place the CRC before the GUID, so this ordering is unambiguous.
 
 With source JSON available, the faster route is to take each
 `WidgetInstances[].Object.ObjectID`, search the tail for its GUID, and require
-the class CRC at `+16`. This is what `phoenix_graph.Asset.load` does.
+the class CRC at `+16`. This is what `phoenix.Asset.load` does.
 
 ## Editing HUD widgets
 
@@ -523,7 +524,10 @@ earlier static 0.5 Scale workaround is no longer installed.
 The library emits the same edit in place:
 
 ```python
-from phoenix_graph import Asset
+import sys
+
+sys.path.insert(0, "tools")
+from phoenix import Asset
 
 asset = Asset.load("dc816b5f-c424-4f05-a38f-489047fcc5c9.pnxgamedata")
 asset.patch("OnboardingGenericPrompt", aspect_ratio="Height")
@@ -554,6 +558,10 @@ converters, animations, fonts) are listed in `phoenix_coverage.md`.
 
 ## Tooling
 
+The format library is the `phoenix` package in `tools/phoenix/`; add `tools/`
+to `sys.path` and `from phoenix import Asset`. The command-line entry points
+stay in `tools/`:
+
 ```
 tools/phoenix_graph.py list <asset>
 tools/phoenix_graph.py dump <asset> [-o model.json]
@@ -567,4 +575,4 @@ The `rule` command emits a same-length asset patch `.rule` whose anchor covers
 the ObjectID, class CRC, presence mask, transform, and layout enums. That makes
 the match unique without hardcoding file offsets.
 
-The module uses only the Python standard library.
+The library uses only the Python standard library.

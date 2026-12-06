@@ -108,7 +108,7 @@ expect the raw JSON GUID bytes in the baked graph. `myPhoenixCoreVersion`
 - The widget record layout is decoded for all four instance classes:
   class CRC32, bit count, presence mask, transform, layout enums, nested values,
   and class-specific Image/Label tails. See `phoenix_format.md` for the
-  specification and `tools/phoenix_graph.py` for the reader/writer.
+  specification and the `tools/phoenix/` library for the reader/writer.
 - The tail header type table is decoded: `u8` count, then per entry a class
   CRC32, 16-byte class id, and varint instance count. Header bytes are
   preserved on encode.

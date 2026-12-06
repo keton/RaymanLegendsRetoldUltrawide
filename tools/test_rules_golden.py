@@ -46,7 +46,7 @@ def main() -> int:
         return 2
 
     sys.path.insert(0, str(TOOLS))
-    from phoenix_graph import PAGE_SIZE
+    from phoenix import PAGE_SIZE
     from test_rule import RuleError, apply_rules, load_rules
 
     if args.page:

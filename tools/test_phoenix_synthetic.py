@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Synthetic decode/encode test for phoenix_graph. No game data required.
+"""Synthetic decode/encode test for the phoenix library. No game data required.
 
 Builds two small SDPX assets in memory:
 
@@ -20,7 +20,7 @@ from pathlib import Path
 TOOLS = Path(__file__).resolve().parent
 sys.path.insert(0, str(TOOLS))
 
-from phoenix_graph import (  # noqa: E402
+from phoenix import (  # noqa: E402
     ASSET_TYPE,
     Asset,
     CUSTOM_PROPERTY_TYPE,

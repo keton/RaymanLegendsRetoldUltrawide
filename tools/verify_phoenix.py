@@ -27,7 +27,7 @@ import uuid
 from collections import Counter
 from pathlib import Path
 
-from phoenix_graph import (
+from phoenix import (
     ANCHOR_POINT,
     ASPECT_RATIO,
     ASSET_TYPE,
