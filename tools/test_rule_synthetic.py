@@ -45,7 +45,7 @@ def run_cli(page: Path, rules: Path, *extra: str):
 
 def check_application() -> None:
     sys.path.insert(0, str(TOOLS))
-    from phoenix_graph import PAGE_SIZE, rule_fits_page
+    from phoenix import PAGE_SIZE, rule_fits_page
     from test_rule import apply_rules
 
     check(rule_fits_page(0, 90, 1000), "anchor inside one page must be accepted")
@@ -127,7 +127,7 @@ def check_cli() -> None:
 
 def check_golden() -> None:
     sys.path.insert(0, str(TOOLS))
-    from phoenix_graph import PAGE_SIZE
+    from phoenix import PAGE_SIZE
 
     with tempfile.TemporaryDirectory() as temp:
         root = Path(temp)

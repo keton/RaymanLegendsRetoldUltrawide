@@ -36,7 +36,7 @@ A decompressed HUD page begins with a 20-byte header:
 ```
 
 Then `jsonSize` bytes of source JSON (pretty-printed, CRLF, plus a 3-byte pad
-`0d 0a 00`) followed by `tailSize` bytes of `PHXS` baked graph.
+`0d 0a 00`) followed by `tailSize` bytes of `PHX*` baked graph.
 
 OnboardingPrompt live dumps:
 
@@ -50,11 +50,24 @@ OnboardingPrompt live dumps:
 - SDPX `jsonSize = 121317` (121314 + 3 pad), `tailSize = 6518`.
 - The `PHXS` tail starts at page-2 offset `55801`.
 
-## `.fruit` manifest
+## Phoenix text sidecars (`.pnx*`)
 
-The baked asset index is a text asset under
-`phoenix/system/phoenixdata.fruit`. It appears in `dumps/bin` when it names a
-HUD asset. Example (`dumps/bin/page_2905_...`):
+`.fruit` is the schema language, not the per-asset manifest. The schema is
+`phoenix/system/phoenixdata.fruit`; per-asset metadata lives in text sidecars:
+
+| Extension | Contents | Count |
+|---|---|---:|
+| `.pnxasset` | Widget, Image, Component, Effect, TextStyle, font assets | 804 |
+| `.pnxgameobject` | GameObject and its custom properties | 211 |
+| `.pnxscene` | Scene metadata and dependency graph | 82 |
+| `.pnxenum` | EnumAsset entries | 48 |
+
+There is one sidecar per `.pnxgamedata` (1,145 total), plus 82
+`.pnxscenedep` fast-load dependency lists. `.pnxenum` entries pair
+`myName` with `myUniqueId`; the baked `EnumAsset` stores only the numeric
+`UniqueId`, so the sidecar is the readable name source.
+
+A `.pnxscene` example:
 
 ```
 include phoenix/system/phoenixdata.fruit
@@ -75,22 +88,33 @@ Scene PHS_HUD_OnboardingPrompt
 ```
 
 Key consequence: the runtime loads `myDataFile` (the baked `pnxgamedata`), not
-the source JSON. `mySourceFormat Json` describes the source only. Patching the
-source JSON has no runtime effect. The same applies to localization: the source
+the source JSON. `mySourceFormat Json` describes the source only; 1,127
+sidecars are `Json` and 18 are `Binary` (`PHXFD` fonts). Patching the source
+JSON has no runtime effect. The same applies to localization: the source
 `loc-string` text asset is not the compiled text the runtime renders.
 
-The manifest GUID is a byte-rearranged form of the JSON `ObjectID`; do not
-expect the raw JSON GUID bytes in the baked graph.
+The sidecar GUID is a byte-rearranged form of the JSON `ObjectID`; do not
+expect the raw JSON GUID bytes in the baked graph. `myPhoenixCoreVersion`
+(96.x) is the editor/tool version and is not the Snowdrop data version (25.5).
+`presetdata.juice` is a global preset index of GUIDs and baked paths;
+`datapathsconfig.juice` points at `phoenix/formatdescriptors` and
+`phoenix/system/PhoenixData.fruit`.
 
 ## PHXS baked graph
 
 - Starts with `PHXS`; the payload is a compact binary object graph.
 - Primitive values are little-endian. A widget transform is ten contiguous
   floats: `Position.xyz, Pivot.xyz, 0, Scale.xyz`.
-- The widget record layout is decoded: class CRC32, presence mask, transform,
-  layout enums, nested values, and record encoding. See
-  `phoenix_format.md` for the specification and `tools/phoenix_graph.py` for
-  the reader/writer.
+- The widget record layout is decoded for all four instance classes:
+  class CRC32, bit count, presence mask, transform, layout enums, nested values,
+  and class-specific Image/Label tails. See `phoenix_format.md` for the
+  specification and the `tools/phoenix/` library for the reader/writer.
+- The tail header type table is decoded: `u8` count, then per entry a class
+  CRC32, 16-byte class id, and varint instance count. Header bytes are
+  preserved on encode.
+- `EnumAsset` root bodies are decoded and re-serialized: `AssetType`,
+  `EnumEntry` unique IDs, and `ConversionRule`/`ConversionValue` payloads.
+  Readable entry names are not in the baked graph; use the `.pnxenum` sidecar.
 - OnboardingPrompt tail (6518 bytes) widget records:
 
 | widget | record offset | values offset | Scale offset | Position / Pivot |
@@ -123,7 +147,8 @@ manual ten-float method below produces the older 40-byte transform form and
 remains useful for inspecting or recreating it.
 
 1. Dump the live page with the debug DLL; get the SDPX page and the tail page.
-2. Read the `.fruit` manifest to identify the asset and baked path.
+2. Read the `.pnxscene` sidecar (schema `phoenix/system/phoenixdata.fruit`) to
+   identify the asset and baked path.
 3. Take the JSON `Position`/`PivotPoint` values, pack each as
    `struct.pack('<f', value)`, and search the `PHXS` tail.
 4. The ten-float record starts there; the last three floats are `Scale`.
@@ -160,10 +185,10 @@ None lists this Rayman build, but the formats match the same family.
 
 ## Unknowns
 
-- The tail header type table and scene-level array glue are not decoded; the
-  widget records and their fields are. See `phoenix_format.md`.
-- `ImageWidgetInstance` / `LabelWidgetInstance` class-specific tail fields and
-  `Effects` arrays are not modeled yet.
+- Scene-level array glue and root object bodies remain opaque; widget records,
+  the type table, and root headers are decoded. See `phoenix_format.md`.
+- Fonts, binders, converters, and animation tracks are preserved byte-for-byte
+  but not modeled; see `phoenix_coverage.md`.
 - The graph layout can move after a game update. Re-generate snippets from a
   new dump; do not hardcode file offsets into the DLL.
 - Page length and SDPX sizes are fixed; only same-length edits are safe.
