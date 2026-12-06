@@ -2,9 +2,9 @@
 #pragma once
 #include <windows.h>
 
-// Install the zstd decompressor hook at the hardcoded RVA into the game exe
-// image from game_image_base(). `self` locates the patches/dumps folders next to
-// this DLL in debug builds.
+// Find the zstd decompressor by its byte signature in the game exe image from
+// game_image_base() and install the hook at the match. `self` locates the
+// patches/dumps folders next to this DLL in debug builds.
 void install_zstd_hook(HMODULE self);
 
 // Log the dump counters (debug builds) and how many rules ever matched.

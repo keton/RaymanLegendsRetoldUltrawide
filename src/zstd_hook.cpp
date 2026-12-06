@@ -4,6 +4,7 @@
 #include "main.h"
 #include "aspect_ratio_fix.h"
 #include "utils.h"
+#include "Hooking.Patterns.h"
 #include <string.h>
 
 #if !DEBUG_BUILD
@@ -348,24 +349,39 @@ static int install_trampoline_hook(DWORD64 target, void* hook, int prologue_len,
     return 1;
 }
 
-// Log whether the zstd hook went in; a skip means an unsupported exe build.
-static void log_zstd_hook_result(int installed) {
-    log_line(installed ? "hook: zstd ok" : "hook: zstd SKIP (unsupported exe build)");
+// Log the signature scan result: the site count, or the found RVA on success.
+static void log_zstd_hook_result(unsigned int matches, const unsigned char* target) {
+    char line[96]; char* out = line;
+    if (matches == 1) {
+        out = append_str(out, "hook: zstd ok rva=");
+        out = append_hex(out, (ULONGLONG)(target - (const unsigned char*)game_image_base()));
+    } else {
+        out = append_str(out, "hook: zstd SKIP (signature matches=");
+        out = append_dec(out, matches);
+        *out++ = ')';
+    }
+    *out++ = '\r'; *out++ = '\n';
+    write_log(line, (DWORD)(out - line));
 }
 
-// Check the known 14-byte prologue at the hardcoded RVA before hooking, so a
-// different build is skipped instead of corrupted.
+// Entry signature of the zstd wrapper: the 14-byte prologue followed by the
+// argument moves. The prologue alone matches hundreds of other functions.
+static const char zstd_signature[] =
+    "41 57 41 56 41 54 56 57 55 53 48 83 EC 40 "
+    "44 89 CD 4D 89 C7 89 D3 49 89 CE";
+
+// Find the wrapper by signature and hook its entry. The scan covers the
+// mapped game module, so no RVA is assumed.
 void install_zstd_hook(HMODULE self) {
     g_self_module = self;
     if (g_zstd_hook_installed) return;
-    unsigned char* code = (unsigned char*)game_image_base() + 0x31d380;
-    static const unsigned char prologue[14] = {0x41,0x57,0x41,0x56,0x41,0x54,0x56,0x57,0x55,0x53,0x48,0x83,0xec,0x40};
-    for (int i = 0; i < 14; i++) {
-        if (code[i] != prologue[i]) { log_zstd_hook_result(0); return; }
-    }
+    hook::pattern pattern(game_image_base(), zstd_signature);
+    unsigned int matches = (unsigned int)pattern.size();
+    if (matches != 1) { log_zstd_hook_result(matches, 0); return; }
+    unsigned char* code = pattern.get(0).get<unsigned char>();
     if (!install_trampoline_hook((DWORD64)code, (void*)zstd_hook, 14, (void**)&g_zstd_trampoline)) return;  // reason already logged
     g_zstd_hook_installed = 1;
-    log_zstd_hook_result(1);
+    log_zstd_hook_result(1, code);
 }
 
 // Log the dump counters (debug builds) and how many rules ever matched.

@@ -21,7 +21,8 @@ Steam build 26720422 in Linux/Proton.
 | 1815 | 47144050 | 8467 | 62319 |
 
 The decompressed bytes are identical to the live dumps. The engine's CPU
-zstd wrapper is at exe `+0x31d380` (see `hooks.md`).
+zstd wrapper is located by signature at load time (see `hooks.md`); in the
+current build it is at exe `+0x31d380`.
 
 ## SDPX container
 

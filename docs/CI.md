@@ -2,7 +2,8 @@
 
 Workflow: `.github/workflows/build.yml`. It runs on Ubuntu, cross-compiles the
 two Windows DLLs with clang + mingw-w64 through CMake, and runs the CTest
-suite: the Python synthetic rule tests plus the C tests under Wine.
+suite: the Python synthetic rule tests plus the C tests under Wine. The
+checkout step initializes the `external/hooking.patterns` submodule.
 
 ## Triggers
 
@@ -100,7 +101,6 @@ no-match rule, the page-fit check used to reject an anchor that crosses a
 It needs no game data.
 
 The real-page golden test is local-only. Point it at the extracted asset tree:
-
 ```
 python3 tests/test_rules_golden.py --assets ./game_assets
 ```
@@ -113,6 +113,15 @@ page fails with `unsupported page`; review the change and refresh the manifest.
 Without a page or an assets tree it prints `SKIP` and exits 0, so public CI
 never needs game data. The manifest contains only hashes and offsets, no page
 bytes.
+
+The zstd hook signature check is local-only for the same reason. CTest runs
+`tests/test_zstd_signature.py`; it reads the signature from
+`src/zstd_hook.cpp`, rebuilds the game exe's mapped image, and requires exactly
+one match. Without `./game_data` it prints `SKIP` and exits 0:
+
+```
+python3 tests/test_zstd_signature.py [--exe path/to/RaymanLegendsRetold_steam.exe]
+```
 
 ## Releasing
 
