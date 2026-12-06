@@ -21,5 +21,6 @@ build 0 bin/dinput8.dll
 build 1 bin/dinput8_debug.dll
 sha256sum bin/dinput8.dll bin/dinput8_debug.dll
 python3 tools/test_rule_synthetic.py
+python3 tools/test_phoenix_synthetic.py
 tools/test_c_rule.sh
 tools/test_exe_patch.sh

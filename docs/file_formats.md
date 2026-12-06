@@ -63,7 +63,11 @@ OnboardingPrompt live dumps:
 | `.pnxenum` | EnumAsset entries | 48 |
 
 There is one sidecar per `.pnxgamedata` (1,145 total), plus 82
-`.pnxscenedep` fast-load dependency lists. A `.pnxscene` example:
+`.pnxscenedep` fast-load dependency lists. `.pnxenum` entries pair
+`myName` with `myUniqueId`; the baked `EnumAsset` stores only the numeric
+`UniqueId`, so the sidecar is the readable name source.
+
+A `.pnxscene` example:
 
 ```
 include phoenix/system/phoenixdata.fruit
@@ -108,6 +112,9 @@ expect the raw JSON GUID bytes in the baked graph. `myPhoenixCoreVersion`
 - The tail header type table is decoded: `u8` count, then per entry a class
   CRC32, 16-byte class id, and varint instance count. Header bytes are
   preserved on encode.
+- `EnumAsset` root bodies are decoded and re-serialized: `AssetType`,
+  `EnumEntry` unique IDs, and `ConversionRule`/`ConversionValue` payloads.
+  Readable entry names are not in the baked graph; use the `.pnxenum` sidecar.
 - OnboardingPrompt tail (6518 bytes) widget records:
 
 | widget | record offset | values offset | Scale offset | Position / Pivot |

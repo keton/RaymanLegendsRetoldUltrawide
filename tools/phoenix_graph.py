@@ -6,10 +6,11 @@ header, the original pretty-printed source JSON, and a baked ``PHX*`` graph.
 Retail builds load the graph, not the JSON.
 
 This module models the baked scene graph: the tail header type table, the root
-object header, and every ``WidgetInstance`` subclass. Container, Group, Image,
-and Label widget records are decoded and re-encoded in full and verified
-byte-identical on the shipped corpus (see ``verify_phoenix.py``). Root object
-bodies, binders, animations, and font data are preserved byte-for-byte.
+object header, every ``WidgetInstance`` subclass, and ``EnumAsset`` bodies
+(entries plus conversion rules). Container, Group, Image, and Label widget
+records and EnumAsset bodies are decoded and re-encoded in full and verified
+byte-identical on the shipped corpus (see ``verify_phoenix.py``). Other root
+object bodies, binders, animations, and font data are preserved byte-for-byte.
 
 No third-party dependencies.
 """
@@ -58,12 +59,13 @@ WIDGET_CLASSES = (
     "ImageWidgetInstance",
     "LabelWidgetInstance",
 )
-FULL_RECORD_CLASSES = {
-    "ContainerWidgetInstance",
-    "GroupInstance",
-    "ImageWidgetInstance",
-    "LabelWidgetInstance",
+FULL_RECORD_SHAPES = {
+    "ContainerWidgetInstance": (31, bytes.fromhex("7ffffffe")),
+    "GroupInstance": (29, bytes.fromhex("7ffffff8")),
+    "ImageWidgetInstance": (38, bytes.fromhex("7ffffffffc")),
+    "LabelWidgetInstance": (56, bytes.fromhex("7fffffffffffff")),
 }
+FULL_RECORD_CLASSES = set(FULL_RECORD_SHAPES)
 
 # Confirmed enum codomains (serialized as little-endian u32).
 ANCHOR_POINT = {
@@ -128,18 +130,72 @@ LABEL_RESIZE_ANCHOR = {
     "TextBounds": 0,
     "InitialBaseline": 1,
 }
+ASSET_TYPE = {
+    "Scene": 0,
+    "Widget": 1,
+    "Image": 2,
+    "Video": 4,
+    "Font": 5,
+    "TextStyle": 6,
+    "GameObject": 7,
+    "Invalid": 10,
+    "WidgetType": 11,
+    "LocalizedFont": 12,
+    "ImageAtlas": 13,
+    "FontCharacterSet": 14,
+    "FontDescriptor": 15,
+    "Effect": 16,
+    "Enum": 17,
+    "Component": 18,
+    "ColorPalette": 19,
+    "LoadableAssetGroup": 20,
+    "VectorShape": 21,
+    "FallbackFontGroup": 22,
+    "Group": 23,
+    "FallbackFont": 24,
+}
+CUSTOM_PROPERTY_TYPE = {
+    "Boolean": 0,
+    "Int32": 1,
+    "UInt32": 2,
+    "Float32": 3,
+    "String": 4,
+    "Vector2": 5,
+    "Vector3": 6,
+    "Object": 8,
+    "Event": 9,
+    "Action": 10,
+    "WidgetSibling": 11,
+    "Array": 12,
+    "LocalizationId": 13,
+    "Vector4": 14,
+    "Unknown": 15,
+    "AnyGameObject": 16,
+    "Enum": 17,
+    "Color": 18,
+    "ObjectReference": 19,
+    "Undefined": 20,
+    "Guid": 21,
+    "Spacing": 22,
+    "WidgetChild": 23,
+    "Image": 24,
+    "AnyEnum": 25,
+}
 
+# Descriptor `EnumName` keys; verify_phoenix.py checks every table here.
 ENUMS = {
-    "AnchorPoint": ANCHOR_POINT,
+    "AnchorPointLocation": ANCHOR_POINT,
     "LayoutMetrics": LAYOUT_METRICS,
     "AspectRatio": ASPECT_RATIO,
     "BlendingMode": BLENDING_MODE,
     "MaskMode": MASK_MODE,
-    "InstanceTextureFiltering": IMAGE_TEXTURE_FILTERING,
-    "TextureAddressingMode": IMAGE_TEXTURE_ADDRESSING,
-    "DynamicImageSizing": IMAGE_DYNAMIC_IMAGE_SIZING,
-    "FillMode": IMAGE_FILL_MODE,
-    "ResizeAnchor": LABEL_RESIZE_ANCHOR,
+    "ImageWidgetInstance::InstanceTextureFiltering": IMAGE_TEXTURE_FILTERING,
+    "ImageWidgetInstance::TextureAddressingMode": IMAGE_TEXTURE_ADDRESSING,
+    "ImageWidgetInstance::DynamicImageSizing": IMAGE_DYNAMIC_IMAGE_SIZING,
+    "ImageWidgetInstance::FillMode": IMAGE_FILL_MODE,
+    "LabelWidgetInstance::ResizeAnchor": LABEL_RESIZE_ANCHOR,
+    "AssetType": ASSET_TYPE,
+    "CustomPropertyType": CUSTOM_PROPERTY_TYPE,
 }
 
 ANY_VALUE_TYPES = {
@@ -1156,14 +1212,6 @@ def parse_widget(tail: bytes, record_offset: int) -> Widget:
     return widget
 
 
-FULL_RECORD_SHAPES = {
-    "ContainerWidgetInstance": (31, bytes.fromhex("7ffffffe")),
-    "GroupInstance": (29, bytes.fromhex("7ffffff8")),
-    "ImageWidgetInstance": (38, bytes.fromhex("7ffffffffc")),
-    "LabelWidgetInstance": (56, bytes.fromhex("7fffffffffffff")),
-}
-
-
 def _parse_common_tail(r: Reader, widget: Widget) -> None:
     count = r.u8()
     widget.property_values = [read_property_value(r) for _ in range(count)]
@@ -1376,10 +1424,6 @@ def encode_widget(widget: Widget) -> bytes:
     w.u8(1 if widget.visible else 0).u8(1 if widget.masked else 0)
     w.u32(widget.mask_mode).u8(1 if widget.activate_layer else 0)
 
-    if not widget.parsed_full:
-        # Prefix-only classes: keep the rest of the record byte-for-byte.
-        raise PhoenixError(f"full encoding not implemented for {widget.class_name}")
-
     _write_common_tail(w, widget)
     if widget.class_name == "ContainerWidgetInstance":
         write_ref(w, widget.template_ref)
@@ -1458,6 +1502,300 @@ class RootObject:
 
 
 @dataclass
+class EnumEntryRecord:
+    name: str
+    name_flags: int
+    unique_id: int
+    bit_count: int
+    mask: bytes
+
+    def to_dict(self) -> Dict[str, Any]:
+        return {
+            "name": self.name,
+            "name_flags": self.name_flags,
+            "unique_id": self.unique_id,
+            "bit_count": self.bit_count,
+            "mask": self.mask.hex(),
+        }
+
+    @classmethod
+    def from_dict(cls, value: Dict[str, Any]) -> "EnumEntryRecord":
+        return cls(
+            value.get("name", ""),
+            int(value.get("name_flags", 1)),
+            int(value["unique_id"]),
+            int(value["bit_count"]),
+            bytes.fromhex(value["mask"]),
+        )
+
+
+@dataclass
+class ConversionValueRecord:
+    enum_entry_unique_id: int
+    value: Optional[Dict[str, Any]]
+    bit_count: int
+    mask: bytes
+
+    def to_dict(self) -> Dict[str, Any]:
+        return {
+            "enum_entry_unique_id": self.enum_entry_unique_id,
+            "value": any_value_to_json(self.value),
+            "bit_count": self.bit_count,
+            "mask": self.mask.hex(),
+        }
+
+    @classmethod
+    def from_dict(cls, value: Dict[str, Any]) -> "ConversionValueRecord":
+        return cls(
+            int(value["enum_entry_unique_id"]),
+            any_value_from_json(value.get("value")),
+            int(value["bit_count"]),
+            bytes.fromhex(value["mask"]),
+        )
+
+
+@dataclass
+class ConversionRuleRecord:
+    rule_name: str
+    rule_name_flags: int
+    rule_id: int
+    conversion_value_type: int
+    conversion_values: List[ConversionValueRecord]
+    target_enum_ref: Tuple[int, int, Optional[bytes]]
+    bit_count: int
+    mask: bytes
+
+    def to_dict(self) -> Dict[str, Any]:
+        return {
+            "rule_name": self.rule_name,
+            "rule_name_flags": self.rule_name_flags,
+            "rule_id": self.rule_id,
+            "conversion_value_type": self.conversion_value_type,
+            "conversion_values": [item.to_dict() for item in self.conversion_values],
+            "target_enum_ref": ref_to_json(self.target_enum_ref),
+            "bit_count": self.bit_count,
+            "mask": self.mask.hex(),
+        }
+
+    @classmethod
+    def from_dict(cls, value: Dict[str, Any]) -> "ConversionRuleRecord":
+        return cls(
+            value.get("rule_name", ""),
+            int(value.get("rule_name_flags", 1)),
+            int(value["rule_id"]),
+            int(value["conversion_value_type"]),
+            [ConversionValueRecord.from_dict(item) for item in value.get("conversion_values", [])],
+            ref_from_json(value.get("target_enum_ref", {})),
+            int(value["bit_count"]),
+            bytes.fromhex(value["mask"]),
+        )
+
+
+@dataclass
+class EnumAssetBody:
+    name: str
+    name_flags: int
+    asset_type: int
+    entries: List[EnumEntryRecord]
+    conversion_rules: List[ConversionRuleRecord]
+    end_offset: int
+
+    def to_dict(self) -> Dict[str, Any]:
+        return {
+            "name": self.name,
+            "name_flags": self.name_flags,
+            "asset_type": self.asset_type,
+            "asset_type_name": enum_name(ASSET_TYPE, self.asset_type),
+            "entries": [item.to_dict() for item in self.entries],
+            "conversion_rules": [item.to_dict() for item in self.conversion_rules],
+            "end_offset": self.end_offset,
+        }
+
+    @classmethod
+    def from_dict(cls, value: Dict[str, Any]) -> "EnumAssetBody":
+        return cls(
+            value.get("name", ""),
+            int(value.get("name_flags", 1)),
+            int(value["asset_type"]),
+            [EnumEntryRecord.from_dict(item) for item in value.get("entries", [])],
+            [ConversionRuleRecord.from_dict(item) for item in value.get("conversion_rules", [])],
+            int(value["end_offset"]),
+        )
+
+
+def read_enum_entry(r: Reader) -> EnumEntryRecord:
+    class_crc, bit_count, mask = read_object_header(r)
+    if class_crc != crc32_name("EnumEntry"):
+        raise PhoenixError(f"unexpected EnumEntry class CRC {class_crc:#x}")
+    bits = mask_bits(bit_count, mask)
+    name = ""
+    name_flags = 0
+    unique_id = 0
+    for index, present in enumerate(bits):
+        if not present:
+            continue
+        if index == 0:
+            name, name_flags = r.string()
+        elif index == 1:
+            unique_id = r.u32()
+        else:
+            raise PhoenixError(f"unexpected EnumEntry bit {index}")
+    return EnumEntryRecord(name, name_flags, unique_id, bit_count, mask)
+
+
+def read_conversion_value(r: Reader) -> ConversionValueRecord:
+    class_crc, bit_count, mask = read_object_header(r)
+    if class_crc != crc32_name("ConversionValue"):
+        raise PhoenixError(f"unexpected ConversionValue class CRC {class_crc:#x}")
+    bits = mask_bits(bit_count, mask)
+    unique_id = 0
+    value = None
+    for index, present in enumerate(bits):
+        if not present:
+            continue
+        if index == 1:
+            unique_id = r.u32()
+        elif index == 2:
+            value = read_any_value(r)
+        else:
+            raise PhoenixError(f"unexpected ConversionValue bit {index}")
+    return ConversionValueRecord(unique_id, value, bit_count, mask)
+
+
+def read_conversion_rule(r: Reader) -> ConversionRuleRecord:
+    class_crc, bit_count, mask = read_object_header(r)
+    if class_crc != crc32_name("ConversionRule"):
+        raise PhoenixError(f"unexpected ConversionRule class CRC {class_crc:#x}")
+    bits = mask_bits(bit_count, mask)
+    rule_name = ""
+    rule_name_flags = 0
+    rule_id = 0
+    value_type = 0
+    values: List[ConversionValueRecord] = []
+    target_enum_ref = (0, 0, None)
+    for index, present in enumerate(bits):
+        if not present:
+            continue
+        if index == 0:
+            rule_name, rule_name_flags = r.string()
+        elif index == 1:
+            rule_id = r.u32()
+        elif index == 2:
+            value_type = r.u32()
+        elif index == 3:
+            count = r.u8()
+            values = [read_conversion_value(r) for _ in range(count)]
+        elif index == 4:
+            target_enum_ref = read_ref(r)
+        else:
+            raise PhoenixError(f"unexpected ConversionRule bit {index}")
+    return ConversionRuleRecord(
+        rule_name,
+        rule_name_flags,
+        rule_id,
+        value_type,
+        values,
+        target_enum_ref,
+        bit_count,
+        mask,
+    )
+
+
+def read_enum_asset_body(r: Reader, root: RootObject) -> EnumAssetBody:
+    bits = mask_bits(root.bit_count, root.mask)
+    name = ""
+    name_flags = 0
+    asset_type = 0
+    entries: List[EnumEntryRecord] = []
+    rules: List[ConversionRuleRecord] = []
+    for index, present in enumerate(bits):
+        if not present:
+            continue
+        if index == 0:
+            name, name_flags = r.string()
+        elif index == 1:
+            asset_type = r.u32()
+        elif index == 2:
+            count = r.u8()
+            entries = [read_enum_entry(r) for _ in range(count)]
+        elif index == 3:
+            count = r.u8()
+            rules = [read_conversion_rule(r) for _ in range(count)]
+        else:
+            raise PhoenixError(f"unexpected EnumAsset bit {index}")
+    return EnumAssetBody(name, name_flags, asset_type, entries, rules, r.pos)
+
+
+def write_enum_entry(w: Writer, entry: EnumEntryRecord) -> None:
+    w.raw(b"\x02\x00").u32(crc32_name("EnumEntry")).u8(entry.bit_count).raw(entry.mask)
+    for index, present in enumerate(mask_bits(entry.bit_count, entry.mask)):
+        if not present:
+            continue
+        if index == 0:
+            w.string(entry.name, entry.name_flags)
+        elif index == 1:
+            w.u32(entry.unique_id)
+        else:
+            raise PhoenixError(f"unexpected EnumEntry bit {index}")
+
+
+def write_conversion_value(w: Writer, value: ConversionValueRecord) -> None:
+    w.raw(b"\x02\x00").u32(crc32_name("ConversionValue")).u8(value.bit_count).raw(value.mask)
+    for index, present in enumerate(mask_bits(value.bit_count, value.mask)):
+        if not present:
+            continue
+        if index == 1:
+            w.u32(value.enum_entry_unique_id)
+        elif index == 2:
+            write_any_value(w, value.value)
+        else:
+            raise PhoenixError(f"unexpected ConversionValue bit {index}")
+
+
+def write_conversion_rule(w: Writer, rule: ConversionRuleRecord) -> None:
+    w.raw(b"\x02\x00").u32(crc32_name("ConversionRule")).u8(rule.bit_count).raw(rule.mask)
+    for index, present in enumerate(mask_bits(rule.bit_count, rule.mask)):
+        if not present:
+            continue
+        if index == 0:
+            w.string(rule.rule_name, rule.rule_name_flags)
+        elif index == 1:
+            w.u32(rule.rule_id)
+        elif index == 2:
+            w.u32(rule.conversion_value_type)
+        elif index == 3:
+            w.u8(len(rule.conversion_values))
+            for value in rule.conversion_values:
+                write_conversion_value(w, value)
+        elif index == 4:
+            write_ref(w, rule.target_enum_ref)
+        else:
+            raise PhoenixError(f"unexpected ConversionRule bit {index}")
+
+
+def write_enum_asset_body(body: EnumAssetBody, root: RootObject) -> bytes:
+    w = Writer()
+    for index, present in enumerate(mask_bits(root.bit_count, root.mask)):
+        if not present:
+            continue
+        if index == 0:
+            w.string(body.name, body.name_flags)
+        elif index == 1:
+            w.u32(body.asset_type)
+        elif index == 2:
+            w.u8(len(body.entries))
+            for entry in body.entries:
+                write_enum_entry(w, entry)
+        elif index == 3:
+            w.u8(len(body.conversion_rules))
+            for rule in body.conversion_rules:
+                write_conversion_rule(w, rule)
+        else:
+            raise PhoenixError(f"unexpected EnumAsset bit {index}")
+    return w.bytes()
+
+
+@dataclass
 class Asset:
     path: Optional[Path]
     version: int
@@ -1470,6 +1808,8 @@ class Asset:
     root_type: str = ""
     type_table: List[TypeTableEntry] = field(default_factory=list)
     root_object: Optional[RootObject] = None
+    enum_body: Optional[EnumAssetBody] = None
+    root_end_offset: int = 0
     skipped_widgets: List[Tuple[str, str, str]] = field(default_factory=list)
 
     @classmethod
@@ -1569,6 +1909,9 @@ class Asset:
                     bit_count,
                     mask,
                 )
+                if class_name == "EnumAsset" and self.flags == 1:
+                    self.enum_body = read_enum_asset_body(r, self.root_object)
+                    self.root_end_offset = self.enum_body.end_offset
                 return
             search = index + 1
 
@@ -1621,6 +1964,18 @@ class Asset:
                 tail[widget.record_offset : widget.end_offset] = encoded
             else:
                 patch_widget_prefix(tail, widget)
+        if self.enum_body is not None and self.root_object is not None:
+            encoded = write_enum_asset_body(self.enum_body, self.root_object)
+            start = self.root_object.values_offset
+            end = self.root_end_offset
+            if end < start:
+                raise PhoenixError(f"{self.path}: invalid EnumAsset body range")
+            if len(encoded) != end - start:
+                raise PhoenixError(
+                    f"{self.path}: EnumAsset body length changed "
+                    f"{end - start} -> {len(encoded)}; same-length edits only"
+                )
+            tail[start:end] = encoded
         json_bytes = self.json_bytes
         return (
             b"SDPX"
@@ -1641,6 +1996,8 @@ class Asset:
             "root_type": self.root_type,
             "type_table": [entry.to_dict() for entry in self.type_table],
             "root_object": self.root_object.to_dict() if self.root_object else None,
+            "enum_body": self.enum_body.to_dict() if self.enum_body else None,
+            "root_end_offset": self.root_end_offset,
             "widgets": [widget.to_dict() for widget in self.widgets],
         }
         if include_source:
@@ -1681,6 +2038,15 @@ class Asset:
         )
         asset.root_object = (
             RootObject.from_dict(model["root_object"]) if model.get("root_object") else None
+        )
+        asset.enum_body = (
+            EnumAssetBody.from_dict(model["enum_body"]) if model.get("enum_body") else None
+        )
+        asset.root_end_offset = int(
+            model.get(
+                "root_end_offset",
+                asset.enum_body.end_offset if asset.enum_body else 0,
+            )
         )
         asset.widgets = [Widget.from_dict(item) for item in model.get("widgets", [])]
         return asset
@@ -1768,6 +2134,22 @@ def _print_widgets(asset: Asset) -> None:
         )
 
 
+def _add_layout_edits(parser: argparse.ArgumentParser) -> None:
+    """Add the prefix-field edit flags shared by patch and rule."""
+    parser.add_argument(
+        "--scale", type=float, nargs="+", metavar="FLOAT", help="one or three floats"
+    )
+    for flag, enum_name, table in (
+        ("--aspect-ratio", "ASPECT_RATIO", ASPECT_RATIO),
+        ("--anchor-point", "ANCHOR_POINT", ANCHOR_POINT),
+        ("--x-repositioning", "LAYOUT_METRICS", LAYOUT_METRICS),
+        ("--y-repositioning", "LAYOUT_METRICS", LAYOUT_METRICS),
+        ("--width-resizing", "LAYOUT_METRICS", LAYOUT_METRICS),
+        ("--height-resizing", "LAYOUT_METRICS", LAYOUT_METRICS),
+    ):
+        parser.add_argument(flag, metavar=enum_name, help="one of: " + ", ".join(table))
+
+
 def main(argv: Optional[List[str]] = None) -> int:
     parser = argparse.ArgumentParser(description="Inspect/patch Snowdrop Phoenix .pnxgamedata assets")
     sub = parser.add_subparsers(dest="command", required=True)
@@ -1785,15 +2167,11 @@ def main(argv: Optional[List[str]] = None) -> int:
     p_patch.add_argument("asset")
     p_patch.add_argument("--widget", required=True)
     p_patch.add_argument("-o", "--output", required=True)
-    p_patch.add_argument("--scale", type=float, nargs="+")
-    p_patch.add_argument("--aspect-ratio")
-    p_patch.add_argument("--anchor-point")
-    p_patch.add_argument("--x-repositioning")
-    p_patch.add_argument("--y-repositioning")
-    p_patch.add_argument("--width-resizing")
-    p_patch.add_argument("--height-resizing")
-    p_patch.add_argument("--alpha-tint", type=float)
-    p_patch.add_argument("--visible", type=int, choices=(0, 1))
+    _add_layout_edits(p_patch)
+    p_patch.add_argument("--alpha-tint", type=float, metavar="FLOAT", help="float")
+    p_patch.add_argument(
+        "--visible", type=int, choices=(0, 1), metavar="INT", help="integer 0 or 1"
+    )
 
     p_round = sub.add_parser("roundtrip", help="verify decode -> encode is byte-identical")
     p_round.add_argument("asset")
@@ -1803,13 +2181,7 @@ def main(argv: Optional[List[str]] = None) -> int:
     p_rule.add_argument("asset")
     p_rule.add_argument("--widget", required=True)
     p_rule.add_argument("-o", "--output")
-    p_rule.add_argument("--scale", type=float, nargs="+")
-    p_rule.add_argument("--aspect-ratio")
-    p_rule.add_argument("--anchor-point")
-    p_rule.add_argument("--x-repositioning")
-    p_rule.add_argument("--y-repositioning")
-    p_rule.add_argument("--width-resizing")
-    p_rule.add_argument("--height-resizing")
+    _add_layout_edits(p_rule)
 
     args = parser.parse_args(argv)
     asset = Asset.load(Path(args.asset))

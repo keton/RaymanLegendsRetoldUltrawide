@@ -7,10 +7,12 @@ Checks, for every ``.pnxgamedata`` under the asset root:
    re-serialized, not copied).
 2. Decoded widget fields match the source JSON shipped in the SDPX payload,
    including Image UV/fill, Label text/layout, Effects, and array counts.
-3. A one-field edit (AspectRatio, Image UVScale, Label LineSpacing) changes
-   only that field's bytes and decodes back to the new value.
-4. ``to_dict`` -> ``from_dict`` -> ``encode`` is byte-identical (JSON model).
-5. The tail type table resolves against the shipped format descriptor, and
+3. ``EnumAsset`` bodies match the source JSON: AssetType, EnumEntry IDs, and
+   ConversionRule/ConversionValue payloads.
+4. A one-field edit (AspectRatio, Image UVScale, Label LineSpacing, or
+   EnumAsset AssetType) changes only that field's bytes and decodes back.
+5. ``to_dict`` -> ``from_dict`` -> ``encode`` is byte-identical (JSON model).
+6. The tail type table resolves against the shipped format descriptor, and
    the tool's enum tables match that descriptor.
 
 Exit code 0 only when every check passes, including no skipped widget records.
@@ -28,8 +30,11 @@ from pathlib import Path
 from phoenix_graph import (
     ANCHOR_POINT,
     ASPECT_RATIO,
+    ASSET_TYPE,
     Asset,
     BLENDING_MODE,
+    CUSTOM_PROPERTY_TYPE,
+    ENUMS,
     IMAGE_DYNAMIC_IMAGE_SIZING,
     IMAGE_FILL_MODE,
     IMAGE_TEXTURE_ADDRESSING,
@@ -43,19 +48,6 @@ from phoenix_graph import (
 )
 
 TOLERANCE = 2e-4
-
-ENUM_CHECKS = {
-    "AspectRatio": ASPECT_RATIO,
-    "AnchorPointLocation": ANCHOR_POINT,
-    "LayoutMetrics": LAYOUT_METRICS,
-    "BlendingMode": BLENDING_MODE,
-    "MaskMode": MASK_MODE,
-    "ImageWidgetInstance::InstanceTextureFiltering": IMAGE_TEXTURE_FILTERING,
-    "ImageWidgetInstance::TextureAddressingMode": IMAGE_TEXTURE_ADDRESSING,
-    "ImageWidgetInstance::DynamicImageSizing": IMAGE_DYNAMIC_IMAGE_SIZING,
-    "ImageWidgetInstance::FillMode": IMAGE_FILL_MODE,
-    "LabelWidgetInstance::ResizeAnchor": LABEL_RESIZE_ANCHOR,
-}
 
 
 def close(a, b) -> bool:
@@ -119,7 +111,7 @@ def check_enum_tables(assets_root: Path) -> tuple:
         descriptor_enums[name] = values
 
     failures = []
-    for name, table in ENUM_CHECKS.items():
+    for name, table in ENUMS.items():
         found = descriptor_enums.get(name)
         if found is None:
             failures.append(f"{name}: missing from format descriptor")
@@ -278,13 +270,13 @@ def check_fields(asset: Asset) -> list:
         )
         if source is None:
             continue
-        if "Position" in source and not close(widget.position, map(float, source["Position"].strip("()").split(","))):
+        if "Position" in source and not close(widget.position, parse_floats(source["Position"])):
             failures.append(f"{widget.name}: Position {widget.position} != {source['Position']}")
-        if "PivotPoint" in source and not close(widget.pivot, map(float, source["PivotPoint"].strip("()").split(","))):
+        if "PivotPoint" in source and not close(widget.pivot, parse_floats(source["PivotPoint"])):
             failures.append(f"{widget.name}: PivotPoint {widget.pivot} != {source['PivotPoint']}")
         if "RotationAngle" in source and abs(widget.rotation - float(source["RotationAngle"])) > TOLERANCE:
             failures.append(f"{widget.name}: RotationAngle {widget.rotation} != {source['RotationAngle']}")
-        if "Scale" in source and not close(widget.scale, map(float, source["Scale"].strip("()").split(","))):
+        if "Scale" in source and not close(widget.scale, parse_floats(source["Scale"])):
             failures.append(f"{widget.name}: Scale {widget.scale} != {source['Scale']}")
         for key, attr, table in (
             ("AnchorPoint", "anchor_point", ANCHOR_POINT),
@@ -313,6 +305,17 @@ def check_fields(asset: Asset) -> list:
     return failures
 
 
+def _diff_outside(original: bytes, edited: bytes, start: int, end: int, label: str) -> list:
+    changed = [index for index, (a, b) in enumerate(zip(original, edited)) if a != b]
+    failures = []
+    if not changed:
+        failures.append(f"{label}: edit changed no bytes")
+    outside = [index for index in changed if not (start <= index < end)]
+    if outside:
+        failures.append(f"{label}: edit changed bytes outside the field: {outside[:8]}")
+    return failures
+
+
 def check_edit(asset: Asset, original: bytes) -> list:
     failures = []
     if not asset.widgets:
@@ -324,13 +327,11 @@ def check_edit(asset: Asset, original: bytes) -> list:
     edited = asset.encode()
     widget.set_aspect_ratio(old)
     field_start = 20 + len(asset.json_bytes) + widget.values_offset + OFF_ASPECT
-    allowed = range(field_start, field_start + 4)
-    changed = [index for index, (a, b) in enumerate(zip(original, edited)) if a != b]
-    outside = [index for index in changed if index not in allowed]
-    if outside:
-        failures.append(f"{widget.name}: edit changed bytes outside AspectRatio: {outside[:8]}")
-    if not changed:
-        failures.append(f"{widget.name}: edit changed no bytes")
+    failures.extend(
+        _diff_outside(
+            original, edited, field_start, field_start + 4, f"{widget.name}: AspectRatio"
+        )
+    )
     try:
         reloaded = Asset.from_bytes(edited)
         got = next((w for w in reloaded.widgets if w.object_id == widget.object_id), None)
@@ -366,12 +367,7 @@ def check_class_edit(asset: Asset, original: bytes) -> list:
     base = 20 + len(asset.json_bytes)
     start = base + widget.record_offset
     end = base + widget.end_offset
-    changed = [index for index, (a, b) in enumerate(zip(original, edited)) if a != b]
-    if not changed:
-        failures.append(f"{widget.name}: {key} edit changed no bytes")
-    outside = [index for index in changed if not (start <= index < end)]
-    if outside:
-        failures.append(f"{widget.name}: {key} edit changed bytes outside the widget record: {outside[:8]}")
+    failures.extend(_diff_outside(original, edited, start, end, f"{widget.name}: {key}"))
     try:
         reloaded = Asset.from_bytes(edited)
         got = next((item for item in reloaded.widgets if item.object_id == widget.object_id), None)
@@ -384,6 +380,110 @@ def check_class_edit(asset: Asset, original: bytes) -> list:
             failures.append(f"{widget.name}: {key} edit did not decode back")
     except PhoenixError as error:
         failures.append(f"{widget.name}: {key} edit failed to reload: {error}")
+    return failures
+
+
+def compare_any_value(parsed, source) -> bool:
+    if parsed is None:
+        return source is None
+    if parsed.get("type") != source.get("Type"):
+        return False
+    if "Value" not in source:
+        return True
+    expected = source["Value"]
+    actual = parsed.get("value")
+    if parsed["type"] == "ColorType":
+        # The source object and binary ColorType model have different shapes;
+        # type and presence are checked, payloads are not compared here.
+        return True
+    if isinstance(expected, list):
+        return close(actual, expected)
+    if isinstance(expected, float):
+        return abs(actual - expected) <= TOLERANCE
+    return actual == expected
+
+
+def check_enum_asset(asset: Asset) -> list:
+    body = asset.enum_body
+    if body is None:
+        return []
+    source = asset.source.get("Object", {})
+    failures = []
+    if "AssetType" in source:
+        expected = ASSET_TYPE[source["AssetType"].split("_")[-1]]
+        if body.asset_type != expected:
+            failures.append(f"AssetType {body.asset_type} != {expected}")
+    source_entries = source.get("EnumEntries", [])
+    if len(source_entries) != len(body.entries):
+        failures.append(
+            f"EnumEntries count {len(body.entries)} != {len(source_entries)}"
+        )
+    else:
+        for index, (source_entry, entry) in enumerate(zip(source_entries, body.entries)):
+            value = source_entry.get("Object", {})
+            if "UniqueId" in value and int(value["UniqueId"]) != entry.unique_id:
+                failures.append(f"EnumEntries[{index}] UniqueId mismatch")
+            # EntryName/Description are tool-only and absent from the baked graph.
+    source_rules = source.get("ConversionRules", [])
+    if len(source_rules) != len(body.conversion_rules):
+        failures.append(
+            f"ConversionRules count {len(body.conversion_rules)} != {len(source_rules)}"
+        )
+    else:
+        for index, (source_rule, rule) in enumerate(zip(source_rules, body.conversion_rules)):
+            value = source_rule.get("Object", {})
+            if "RuleId" in value and int(value["RuleId"]) != rule.rule_id:
+                failures.append(f"ConversionRules[{index}] RuleId mismatch")
+            if "ConversionValueType" in value:
+                expected = CUSTOM_PROPERTY_TYPE[value["ConversionValueType"].split("_")[-1]]
+                if rule.conversion_value_type != expected:
+                    failures.append(
+                        f"ConversionRules[{index}] ConversionValueType mismatch"
+                    )
+            source_values = value.get("ConversionValues", [])
+            if len(source_values) != len(rule.conversion_values):
+                failures.append(f"ConversionRules[{index}] value count mismatch")
+                continue
+            for value_index, (source_value, conversion) in enumerate(
+                zip(source_values, rule.conversion_values)
+            ):
+                item = source_value.get("Object", {})
+                if "EnumEntryUniqueId" in item and int(item["EnumEntryUniqueId"]) != conversion.enum_entry_unique_id:
+                    failures.append(
+                        f"ConversionRules[{index}].ConversionValues[{value_index}] UniqueId mismatch"
+                    )
+                if "Value" in item and not compare_any_value(conversion.value, item["Value"]):
+                    failures.append(
+                        f"ConversionRules[{index}].ConversionValues[{value_index}] value mismatch"
+                    )
+            if "TargetEnum" in value:
+                _present, _crc, guid = rule.target_enum_ref
+                if guid != guid_bytes(value["TargetEnum"]):
+                    failures.append(f"ConversionRules[{index}] TargetEnum mismatch")
+    return failures
+
+
+def check_enum_edit(asset: Asset, original: bytes) -> list:
+    body = asset.enum_body
+    if body is None or asset.root_object is None:
+        return []
+    old = body.asset_type
+    new = old ^ 1
+    body.asset_type = new
+    try:
+        edited = asset.encode()
+    finally:
+        body.asset_type = old
+    base = 20 + len(asset.json_bytes)
+    start = base + asset.root_object.values_offset
+    end = base + asset.root_end_offset
+    failures = _diff_outside(original, edited, start, end, "EnumAsset")
+    try:
+        reloaded = Asset.from_bytes(edited)
+        if reloaded.enum_body is None or reloaded.enum_body.asset_type != new:
+            failures.append("EnumAsset edit did not decode back")
+    except PhoenixError as error:
+        failures.append(f"EnumAsset edit failed to reload: {error}")
     return failures
 
 
@@ -427,6 +527,10 @@ def main(argv=None) -> int:
         stats["opaque" if asset.flags == 0 else "json"] += 1
         stats["type_entries"] += len(asset.type_table)
         stats["root_objects"] += 1 if asset.root_object else 0
+        if asset.enum_body is not None:
+            stats["enum_assets"] += 1
+            stats["enum_entries"] += len(asset.enum_body.entries)
+            stats["conversion_rules"] += len(asset.enum_body.conversion_rules)
         stats[f"root:{asset.root_type or asset.magic.hex()}"] += 1
         for message in check_type_table(asset, class_names):
             failures.append((str(path), message))
@@ -457,6 +561,10 @@ def main(argv=None) -> int:
             failures.append((str(path), message))
         for message in check_class_edit(asset, original):
             failures.append((str(path), message))
+        for message in check_enum_asset(asset):
+            failures.append((str(path), message))
+        for message in check_enum_edit(asset, original):
+            failures.append((str(path), message))
         if not args.skip_model and (asset.widgets or stats["assets"] <= 200):
             try:
                 model = asset.to_dict(include_source=False, include_raw=True)
@@ -474,6 +582,10 @@ def main(argv=None) -> int:
     print(f"  assets: {stats['assets']} ({stats['json']} JSON, {stats['opaque']} opaque)")
     print(f"  type-table entries: {stats['type_entries']}")
     print(f"  root objects: {stats['root_objects']}")
+    print(
+        f"  enum assets: {stats['enum_assets']} "
+        f"({stats['enum_entries']} entries, {stats['conversion_rules']} conversion rules)"
+    )
     print(f"  widgets: {stats['widgets']} ({stats['widgets_full']} full-record)")
     print(f"  JSON model roundtrips: {stats['model_roundtrips']}")
     print(f"  skipped widgets: {stats['skipped_widgets']}")

@@ -1,11 +1,9 @@
 # Phoenix baked graph format (SDPX / PHX*)
 
-Status: reconstructed from the retail Rayman Legends Retold build and verified
-against all 1,145 extracted `.pnxgamedata` assets. All 1,583 widget instances
-are decoded and re-serialized from their parsed fields; the only opaque assets
-are the 18 binary-only font descriptors. The tooling is
-`tools/phoenix_graph.py`; the corpus check is `tools/verify_phoenix.py`. For
-the rule-creation workflow, see `rule_workflow.md`.
+Status: reconstructed from the retail Rayman Legends Retold build. Per-type
+coverage and corpus counts live in `phoenix_coverage.md`; the tooling is
+`tools/phoenix_graph.py` and the corpus check is `tools/verify_phoenix.py`.
+For the rule-creation workflow, see `rule_workflow.md`.
 
 The source JSON inside an SDPX asset is authoring data. The retail runtime
 loads the tail graph, so a change to the JSON alone does nothing. This document
@@ -423,6 +421,57 @@ The `Value` inside a `PropertyValue` is `u8 kind` (always `00` observed) plus
 | `19` | ObjectID | GUID16 |
 | `40` | ColorType | concrete class CRC, then a `ColorType` object |
 
+## EnumAsset body
+
+`EnumAsset` is a root object (magic `PHXEN`). Its presence mask has four bits:
+
+| Bit | Field | Encoding | Observed |
+|---:|---|---|---|
+| 0 | Name | String | Always absent |
+| 1 | AssetType | enum u32 | 17 (`AssetType_Enum`) on all 48 |
+| 2 | EnumEntries | `EnumEntry[]` | 286 entries total |
+| 3 | ConversionRules | `ConversionRule[]` | 42 rules total |
+
+`EnumEntry` has two bits:
+
+| Bit | Field | Encoding | Observed |
+|---:|---|---|---|
+| 0 | Name | String | Always absent |
+| 1 | UniqueId | u32 | Present |
+
+`ConversionRule` has five bits:
+
+| Bit | Field | Encoding | Observed |
+|---:|---|---|---|
+| 0 | RuleName | String | Always absent |
+| 1 | RuleId | u32 | Present |
+| 2 | ConversionValueType | enum u32 (`CustomPropertyType`) | Present |
+| 3 | ConversionValues | `ConversionValue[]` | Present |
+| 4 | TargetEnum | Reference | Present when used |
+
+`ConversionValue` has three bits:
+
+| Bit | Field | Encoding | Observed |
+|---:|---|---|---|
+| 0 | (unmodeled) | — | Always absent |
+| 1 | EnumEntryUniqueId | u32 | Present |
+| 2 | Value | AnyValue | Present |
+
+All four nested object types use the `02 00` marker and the usual
+class-CRC/bitCount/mask header.
+
+Key consequence: **the baked `EnumAsset` stores numeric IDs, not readable
+entry names.** `EnumAsset.Name`, `EnumEntry.Name`, and
+`ConversionRule.RuleName` are tool-only and absent from all 48 shipped
+assets. The readable names live in the `.pnxenum` sidecar (`myName`) and the
+SDPX source JSON (`EntryName`); the sidecar pairs each name with its
+`myUniqueId`, so the mapping is exact without guessing.
+
+`AspectRatio` is not shipped as an `EnumAsset`; it is a class enum in the
+format descriptor. The nearest shipped enum assets are `AlignmentY`
+(Top/Center/Baseline/Bottom) and `TextBoxSizing`
+(TextPlane/DisplayedContent/Largest/Smallest), used as the first decode tests.
+
 ## Locating widgets without source JSON
 
 Scan for a GUID immediately followed by a known widget class CRC, then check
@@ -483,51 +532,25 @@ asset.save("patched.pnxgamedata")
 
 ## Verification
 
-`tools/verify_phoenix.py` checks the extracted corpus:
+Run `tools/verify_phoenix.py` against an extracted tree; the checks and
+expected counts are listed in `phoenix_coverage.md`. Besides byte-identical
+re-encoding, it checks decoded fields against the source JSON and that a
+one-field edit changes only that field's bytes and decodes back.
 
-- 1,145 / 1,145 assets decode and re-encode byte-identically
-  (1,127 JSON-backed, 18 opaque `PHXFD` font descriptors).
-- 1,583 widgets decoded and re-serialized from parsed fields: 689
-  `ContainerWidgetInstance`, 276 `GroupInstance`, 450 `ImageWidgetInstance`,
-  168 `LabelWidgetInstance`.
-- 16,025 type-table entries and 1,127 root object headers decoded.
-- 621 JSON-model round-trips through `to_dict` / `from_dict` / `encode`.
-- Every decoded field matches the source JSON where the JSON serializes it,
-  including Image UV/fill fields, Label text/layout fields, `Effects`,
-  `Components`, and `PropertyValues` counts.
-- A one-field AspectRatio edit changes only its four-byte field; a `UVScale`
-  or `LineSpacing` edit changes only bytes inside that widget record and
-  decodes back to the new value.
-
-No widget record was skipped on the extracted corpus.
-
-## Unknowns and deferred scope
-
-Decoded now: SDPX container, type table, root object headers, full widget
-records, `ColorType`, `PropertyValue`, `ComponentInstance`, and
-`EffectInstance`.
-
-Still opaque or deferred:
+## Unknowns
 
 - The common `ce f4 b1 ba f0 1c` bytes and the derivation of the type table's
   16-byte class id.
 - Scene-level array glue between widget records. Widget elements are preceded
   by bytes such as `01 eb 13 88 16 02 02`; `0x168813eb` is not CRC32 of a known
   class or property name.
-- Root object bodies beyond the header. `SceneTemplate`,
-  `ContainerWidgetTemplate`, `GameObjectTemplate`, `ComponentTemplate`, and
-  `EffectTemplate` bodies are preserved byte-for-byte; their fields are not
-  modeled yet.
-- Data binders, converters, custom-property containers, and animation tracks.
-  These are preserved as part of the opaque root body.
-- Font assets (`PHXFD`, `PHXFT`, `PHXCS`, `PHXFF`, `PHXLF`, `PHXEC`); the 18
-  `PHXFD` descriptors are entirely opaque.
 - The `ColorType` AnyValue payload layout beyond its first object.
 - Full JSON-to-binary synthesis from the game's authoring JSON. The encoder
   rebuilds in-scope objects and preserves the opaque header, root bodies, and
   scene glue; it does not reproduce the baker for arbitrary source JSON.
 
-See `phoenix_coverage.md` for the per-type status matrix.
+Opaque families that are preserved but not modeled (root bodies, binders,
+converters, animations, fonts) are listed in `phoenix_coverage.md`.
 
 ## Tooling
 

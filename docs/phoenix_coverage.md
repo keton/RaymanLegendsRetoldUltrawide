@@ -13,6 +13,7 @@ development machine; they are not committed game data.
 | Root object | GUID, class CRC, bit count, presence mask, values offset |
 | Widget instances | All four classes, full records, not prefix-only |
 | Nested widget values | `ColorType`, `Color`, `PropertyValue`, `ComponentInstance`, `EffectInstance` |
+| Enum assets | 48 `EnumAsset` bodies, 286 entries, 42 conversion rules; readable names remain sidecar/source-only |
 | Model | `to_dict` / `from_dict` round-trip for decoded objects; opaque bytes preserved |
 
 ## Asset roots
@@ -25,7 +26,7 @@ development machine; they are not committed game data.
 | `GameObjectTemplate` | `PHXGO` | 211 | Header decoded; body opaque |
 | `ComponentTemplate` | `PHXCP` | 36 | Header decoded; body opaque |
 | `EffectTemplate` | `PHXEF` | 5 | Header decoded; body opaque |
-| `EnumAsset` | `PHXEN` | 48 | Header decoded; body opaque |
+| `EnumAsset` | `PHXEN` | 48 | Full decode/encode: `AssetType`, `EnumEntry` IDs, `ConversionRule`/`ConversionValue` |
 | `ImageAsset` | `PHXIM` | 276 | Header decoded; body opaque (pixels are external DDS) |
 | `TextStyleAsset` | `PHXTS` | 17 | Header decoded; body opaque |
 | `ColorPaletteAsset` | `PHXPA` | 1 | Header decoded; body opaque |
@@ -75,13 +76,15 @@ Run locally with an extracted tree:
 ```bash
 python3 tools/verify_phoenix.py --assets ./game_assets
 python3 tools/verify_phoenix.py --assets ./game_assets --limit 100
+python3 tools/test_phoenix_synthetic.py
 python3 tools/test_rule_synthetic.py
 python3 tools/test_rules_golden.py --assets ./game_assets
 ```
 
 Expected corpus result: 1,145 assets (1,127 JSON, 18 opaque), 1,583 widgets
-all full-record, 16,025 type-table entries, 1,127 root object headers, zero
-skipped widgets, and zero round-trip mismatches.
+all full-record, 48 enum assets (286 entries, 42 conversion rules), 16,025
+type-table entries, 1,127 root object headers, zero skipped widgets, and zero
+round-trip mismatches.
 
 Neither `.pnxgamedata` assets nor the extracted tree are committed. CI runs
 only the synthetic and C tests; the descriptor and corpus checks skip when
