@@ -1,4 +1,11 @@
-#include "../src/dinput8_proxy.cpp"
+#include "../src/utils.h"
+#include "../src/zstd_hook.h"
+#include <string.h>
+
+// Literal ASCII search over a page, the same primitive the proxy uses.
+static int contains_text(const unsigned char* page, unsigned int len, const char* text) {
+    return find_bytes(page, len, (const unsigned char*)text, (unsigned int)strlen(text)) != 0;
+}
 
 // Load page.json, the single-rule fixture written by the c_rule CTest.
 static int read_page_file(unsigned char** out, DWORD* out_len) {
@@ -50,8 +57,6 @@ static int apply_case(const char* input, const char* expected, const char* forbi
 }
 
 int main(void) {
-    g_self_module = GetModuleHandleW(0);
-
     unsigned char* page = 0;
     DWORD total = 0;
     if (!read_page_file(&page, &total)) return 2;

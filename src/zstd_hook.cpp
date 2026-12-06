@@ -1,155 +1,24 @@
-// Rayman Legends Retold Ultrawide Fix: dinput8.dll proxy.
-//
-// Two builds:
-//   -DDEBUG_BUILD=0  release: baked rules, no page dumps, short log.
-//   -DDEBUG_BUILD=1  debug:   rules from .\rules next to the DLL, page dumps.
-//
-// The patch runs at the engine's zstd decompressor, after it writes the
-// decompressed page and before the loader consumes it.
-#include <windows.h>
+// Zstd decompressor hook. The patch runs at the engine's decompressor, after
+// it writes the decompressed page and before the loader consumes it.
+#include "zstd_hook.h"
+#include "main.h"
+#include "aspect_ratio_fix.h"
+#include "utils.h"
 #include <string.h>
-
-#ifndef DEBUG_BUILD
-#define DEBUG_BUILD 0
-#endif
-#ifndef APP_VERSION
-#define APP_VERSION "0.0"
-#endif
-#if DEBUG_BUILD
-#define BUILD_KIND "debug"
-#else
-#define BUILD_KIND "release"
-#endif
-// Keep the banner out of the mergeable string section and non-const so the
-// compiler must read the array instead of folding it back into a literal.
-char g_banner[] __attribute__((section(".rodata.banner"))) =
-    "Rayman Legends Retold Ultrawide Fix " APP_VERSION " " BUILD_KIND;
 
 #if !DEBUG_BUILD
 #include "rules_baked.h"
 #endif
-#include "exe_aspect_patches.h"
 
-static char* g_game_base;          // mapped exe image, set in DllMain
-static HANDLE g_log_file;
-static HMODULE g_self_module;      // this DLL
-static volatile long g_log_lock;   // spinlock around WriteFile
+static HMODULE g_self_module;      // this DLL, for the debug patches/dumps folders
 static int g_zstd_hook_installed;
 static void* g_zstd_trampoline;    // original 14 prologue bytes + jump back
-static int g_exe_patched;
-static int g_exe_patch_attempts;
-static volatile long g_exe_patch_lock;
 
-// Append a NUL-terminated string to `out` and return the new end.
-static char* append_str(char* out, const char* text) { while (*text) *out++ = *text++; return out; }
-
-// Append a 64-bit value as lowercase hex, no zero padding.
-static char* append_hex(char* out, ULONGLONG value) {
-    char digits[17]; int len = 0;
-    if (!value) { *out++ = '0'; return out; }
-    while (value) { unsigned d = (unsigned)(value & 15); digits[len++] = (char)(d < 10 ? '0' + d : 'a' + d - 10); value >>= 4; }
-    while (len) *out++ = digits[--len];
-    return out;
-}
-
-// Append a 64-bit value as decimal.
-static char* append_dec(char* out, ULONGLONG value) {
-    char digits[24]; int len = 0;
-    if (!value) { *out++ = '0'; return out; }
-    while (value) { digits[len++] = (char)('0' + (value % 10)); value /= 10; }
-    while (len) *out++ = digits[--len];
-    return out;
-}
-
-// Where the file name starts in a module path, i.e. the end of its directory.
-// Callers append there to turn "C:\game\foo.exe" into a sibling path.
-static WCHAR* dll_dir_end(WCHAR* module_path) {
-    WCHAR* end = module_path + wcslen(module_path);
-    while (end > module_path && end[-1] != '\\' && end[-1] != '/') end--;
-    return end;
-}
-
-// Write an ASCII string as wide chars at `out` and terminate it; returns the
-// new end so callers can chain appends.
-static WCHAR* append_wide_ascii(WCHAR* out, const char* text) {
-    for (int i = 0; text[i]; i++) *out++ = (WCHAR)text[i];
-    *out = 0;
-    return out;
-}
-
-// Case-insensitive substring test over two narrow strings.
-static int str_contains_ci(const char* haystack, const char* needle) {
-    size_t needle_len = strlen(needle);
-    for (; haystack && *haystack; haystack++)
-        if (!_strnicmp(haystack, needle, needle_len)) return 1;
-    return 0;
-}
-
-// Narrow a wide path (non-ASCII becomes '?') and substring-test it.
-static int wstr_contains_ci(const WCHAR* wide, const char* needle) {
-    char narrow[320]; int len = 0;
-    while (wide && *wide && len < 310) { WCHAR c = *wide++; narrow[len++] = (c < 128) ? (char)c : '?'; }
-    narrow[len] = 0;
-    return str_contains_ci(narrow, needle);
-}
-
-// True only when the loaded exe is the game, so the DLL stays inert in any
-// other process that happens to load it.
-static int is_game_process(void) {
-    WCHAR path[300]; DWORD len = GetModuleFileNameW((HMODULE)0, path, 300);
-    if (!len || len >= 299) return 0;
-    return wstr_contains_ci(path, "RaymanLegendsRetold");
-}
-
-// Write one prebuilt buffer to the log under a spinlock, so threads do not
-// interleave partial lines.
-static void write_log(const char* buf, DWORD len) {
-    DWORD written;
-    while (__atomic_exchange_n(&g_log_lock, 1, __ATOMIC_ACQUIRE)) { }
-    if (g_log_file) WriteFile(g_log_file, buf, len, &written, 0);
-    __atomic_store_n(&g_log_lock, 0, __ATOMIC_RELEASE);
-}
-
-// Append a message plus CRLF as one log line.
-static void log_line(const char* message) {
-    char line[256]; char* out = line;
-    out = append_str(out, message);
-    *out++ = '\r'; *out++ = '\n';
-    write_log(line, (DWORD)(out - line));
-}
-
-// FNV-1a 64-bit hash of a page, used to name dumps and correlate log lines.
-static unsigned long long fnv1a64(const void* data, unsigned int len) {
-    const unsigned char* p = (const unsigned char*)data;
-    unsigned long long hash = 0xcbf29ce484222325ULL;
-    for (unsigned int i = 0; i < len; i++) { hash ^= p[i]; hash *= 0x100000001b3ULL; }
-    return hash;
-}
-
-// First occurrence of `needle` in `haystack`, or null. Naive scan is fine:
-// rules are few and pages are small.
-static unsigned char* find_bytes(const unsigned char* haystack, unsigned int haystack_len,
-                                 const unsigned char* needle, unsigned int needle_len) {
-    if (!needle_len || haystack_len < needle_len) return 0;
-    for (unsigned int i = 0; i + needle_len <= haystack_len; i++) {
-        if (!memcmp(haystack + i, needle, needle_len)) return (unsigned char*)(haystack + i);
-    }
-    return 0;
-}
-
-// One byte pattern and its same-length replacement.
-#define MAX_RULES 64
-typedef struct {
-    const unsigned char* find;
-    const unsigned char* replace;
-    unsigned int size;
-    char name[48];
-} ByteRule;
-static ByteRule g_rules[MAX_RULES];
-static int g_rule_count;
-static int g_rules_loaded;
-static unsigned char g_rule_already_logged[MAX_RULES];  // one "match:" line per rule
-static int g_rule_match_total;
+ByteRule g_rules[MAX_RULES];
+int g_rule_count;
+int g_rules_loaded;
+unsigned char g_rule_already_logged[MAX_RULES];  // one "match:" line per rule
+int g_rule_match_total;
 
 #if DEBUG_BUILD
 static int g_dump_json, g_dump_bin, g_dump_patched;
@@ -248,7 +117,7 @@ static void log_rule_list(const char* source) {
 
 // Fill g_rules once: debug builds scan patches\*.rule next to this DLL, release
 // builds copy the baked arrays.
-static void load_rules(void) {
+void load_rules(void) {
     if (g_rules_loaded) return;
     g_rules_loaded = 1;
 #if DEBUG_BUILD
@@ -364,7 +233,7 @@ static void dump_patched_page(const unsigned char* page, unsigned int len) {
 // Replace every occurrence of each rule's pattern in a decompressed page. The
 // first hit per rule is logged once; debug builds log every hit and dump the
 // patched page.
-static void apply_rules(unsigned char* page, unsigned int len) {
+void apply_rules(unsigned char* page, unsigned int len) {
     load_rules();
     if (!g_rule_count) return;
     unsigned long long page_hash = fnv1a64(page, len);
@@ -414,127 +283,13 @@ static void apply_rules(unsigned char* page, unsigned int len) {
 #endif
 }
 
-// The exe table in patches/exe_aspect.json uses file offsets. Map each one through
-// the mapped PE section table so a changed section layout does not silently
-// point at the wrong bytes. Returns 0 when the offset is not inside a section.
-static unsigned int file_offset_to_rva(unsigned int file_offset) {
-    unsigned char* image = (unsigned char*)g_game_base;
-    if (!image || *(unsigned short*)image != 0x5a4d) return 0;
-    unsigned int nt_offset = *(unsigned int*)(image + 0x3c);
-    if (*(unsigned int*)(image + nt_offset) != 0x00004550u) return 0;
-    unsigned short section_count = *(unsigned short*)(image + nt_offset + 6);
-    unsigned short optional_header_size = *(unsigned short*)(image + nt_offset + 20);
-    unsigned char* section = image + nt_offset + 24 + optional_header_size;
-    for (unsigned int i = 0; i < section_count; i++, section += 40) {
-        unsigned int raw_size = *(unsigned int*)(section + 16);
-        unsigned int raw_offset = *(unsigned int*)(section + 20);
-        unsigned int virtual_address = *(unsigned int*)(section + 12);
-        if (file_offset >= raw_offset && file_offset < raw_offset + raw_size)
-            return virtual_address + (file_offset - raw_offset);
-    }
-    return 0;
-}
-
-#if DEBUG_BUILD
-// Debug-only: log each site's file offset, mapped RVA, and whether it already
-// holds the original or patched bytes.
-static void log_exe_patch_sites(unsigned int* rva_by_site) {
-    for (unsigned int i = 0; i < EXE_ASPECT_PATCH_COUNT; i++) {
-        const ExeAspectPatch* patch = &g_exe_aspect_patches[i];
-        char line[160]; char* out = line;
-        out = append_str(out, "exe site "); out = append_str(out, patch->name);
-        out = append_str(out, " off="); out = append_hex(out, patch->file_offset);
-        out = append_str(out, " rva="); out = append_hex(out, rva_by_site[i]);
-        if (!rva_by_site[i]) out = append_str(out, " map-fail");
-        else {
-            unsigned char* site = (unsigned char*)g_game_base + rva_by_site[i];
-            if (!memcmp(site, patch->after, patch->n)) out = append_str(out, " after");
-            else if (!memcmp(site, patch->before, patch->n)) out = append_str(out, " before");
-            else out = append_str(out, " unknown");
-        }
-        *out++ = '\r'; *out++ = '\n';
-        write_log(line, (DWORD)(out - line));
-    }
-}
-#endif
-
-// Preflight every site before writing anything. States: before, after,
-// unknown. Unknown means a different exe build or a partial patch; leave the
-// image alone and let the original code run.
-static int apply_exe_patches(void) {
-    unsigned char* site_addr[EXE_ASPECT_PATCH_COUNT];
-    unsigned int rva_by_site[EXE_ASPECT_PATCH_COUNT];
-    int any_original = 0;
-    int unknown_build = 0;
-    for (unsigned int i = 0; i < EXE_ASPECT_PATCH_COUNT; i++) {
-        const ExeAspectPatch* patch = &g_exe_aspect_patches[i];
-        rva_by_site[i] = file_offset_to_rva(patch->file_offset);
-        site_addr[i] = rva_by_site[i] ? (unsigned char*)g_game_base + rva_by_site[i] : 0;
-        if (!site_addr[i]) { unknown_build = 1; continue; }
-        if (!memcmp(site_addr[i], patch->after, patch->n)) continue;
-        if (!memcmp(site_addr[i], patch->before, patch->n)) { any_original = 1; continue; }
-        unknown_build = 1;
-    }
-#if DEBUG_BUILD
-    log_exe_patch_sites(rva_by_site);
-#endif
-    if (unknown_build) {
-        log_line("exe: aspect skipped (unknown build)");
-        return 0;
-    }
-    if (!any_original) {
-        log_line("exe: aspect already patched");
-        return 1;
-    }
-    DWORD old_protect[EXE_ASPECT_PATCH_COUNT];
-    for (unsigned int i = 0; i < EXE_ASPECT_PATCH_COUNT; i++) old_protect[i] = 0;
-    for (unsigned int i = 0; i < EXE_ASPECT_PATCH_COUNT; i++) {
-        const ExeAspectPatch* patch = &g_exe_aspect_patches[i];
-        if (memcmp(site_addr[i], patch->before, patch->n)) continue;
-        if (!VirtualProtect(site_addr[i], patch->n, PAGE_EXECUTE_READWRITE, &old_protect[i])) {
-            for (unsigned int j = 0; j < i; j++) {
-                if (!old_protect[j]) continue;
-                DWORD restored = 0;
-                VirtualProtect(site_addr[j], g_exe_aspect_patches[j].n, old_protect[j], &restored);
-            }
-            log_line("exe: aspect skipped (protect)");
-            return 0;
-        }
-    }
-    for (unsigned int i = 0; i < EXE_ASPECT_PATCH_COUNT; i++) {
-        const ExeAspectPatch* patch = &g_exe_aspect_patches[i];
-        if (memcmp(site_addr[i], patch->before, patch->n)) continue;
-        memcpy(site_addr[i], patch->after, patch->n);
-        FlushInstructionCache(GetCurrentProcess(), site_addr[i], patch->n);
-    }
-    for (unsigned int i = 0; i < EXE_ASPECT_PATCH_COUNT; i++) {
-        if (!old_protect[i]) continue;
-        DWORD restored = 0;
-        VirtualProtect(site_addr[i], g_exe_aspect_patches[i].n, old_protect[i], &restored);
-    }
-    log_line("exe: aspect ok");
-    return 1;
-}
-
-// DllMain runs before the exe entry. Retry once on the first zstd call in
-// case a packer decrypted or copied the code after DllMain.
-static void ensure_exe_patches(void) {
-    if (g_exe_patched || g_exe_patch_attempts >= 2) return;
-    while (__atomic_exchange_n(&g_exe_patch_lock, 1, __ATOMIC_ACQUIRE)) { }
-    if (!g_exe_patched && g_exe_patch_attempts < 2) {
-        g_exe_patch_attempts++;
-        g_exe_patched = apply_exe_patches();
-    }
-    __atomic_store_n(&g_exe_patch_lock, 0, __ATOMIC_RELEASE);
-}
-
 typedef long long (__stdcall *zstd_decompress_fn)(void*, unsigned int, void*, unsigned int, void*, void*, void*);
 
 // Replacement for the engine's zstd decompressor: run the original through the
 // trampoline, then patch the decompressed page in place.
 static long long __stdcall zstd_hook(void* src, unsigned int src_size, void* dst, unsigned int dst_size,
                                      void* zstd_arg1, void* zstd_arg2, void* zstd_arg3) {
-    if (!g_exe_patched) ensure_exe_patches();
+    ensure_exe_patches();
     long long result = ((zstd_decompress_fn)g_zstd_trampoline)(src, src_size, dst, dst_size, zstd_arg1, zstd_arg2, zstd_arg3);
     // dst_size is the destination capacity; the return value is the decompressed
     // byte count. A negative result is a zstd error, so treat it as a full page.
@@ -600,84 +355,33 @@ static void log_zstd_hook_result(int installed) {
 
 // Check the known 14-byte prologue at the hardcoded RVA before hooking, so a
 // different build is skipped instead of corrupted.
-static int install_zstd_hook(void) {
-    if (g_zstd_hook_installed) return 1;
-    unsigned char* code = (unsigned char*)g_game_base + 0x31d380;
+void install_zstd_hook(HMODULE self) {
+    g_self_module = self;
+    if (g_zstd_hook_installed) return;
+    unsigned char* code = (unsigned char*)game_image_base() + 0x31d380;
     static const unsigned char prologue[14] = {0x41,0x57,0x41,0x56,0x41,0x54,0x56,0x57,0x55,0x53,0x48,0x83,0xec,0x40};
     for (int i = 0; i < 14; i++) {
-        if (code[i] != prologue[i]) { log_zstd_hook_result(0); return 0; }
+        if (code[i] != prologue[i]) { log_zstd_hook_result(0); return; }
     }
-    if (!install_trampoline_hook((DWORD64)code, (void*)zstd_hook, 14, (void**)&g_zstd_trampoline)) return 0;  // reason already logged
+    if (!install_trampoline_hook((DWORD64)code, (void*)zstd_hook, 14, (void**)&g_zstd_trampoline)) return;  // reason already logged
     g_zstd_hook_installed = 1;
     log_zstd_hook_result(1);
-    return 1;
 }
 
-#ifdef __cplusplus
-extern "C" {
-#endif
-
-// Exported proxy: load the real system dinput8.dll once and forward the call.
-__declspec(dllexport) HRESULT __stdcall DirectInput8Create(void* instance, DWORD version, const void* iid, void** out, void* outer) {
-    typedef HRESULT (__stdcall *direct_input_create_fn)(void*, DWORD, const void*, void**, void*);
-    static direct_input_create_fn fn;
-    if (!fn) {
-        WCHAR system_path[300]; DWORD path_len = GetSystemDirectoryW(system_path, 300);
-        if (path_len && path_len < 280) {
-            WCHAR* out_path = system_path + path_len;
-            *out_path++ = '\\';
-            append_wide_ascii(out_path, "dinput8.dll");
-            HMODULE real_dll = LoadLibraryW(system_path);
-            if (real_dll) fn = (direct_input_create_fn)(void*)GetProcAddress(real_dll, "DirectInput8Create");
-        }
-    }
-    if (fn) return fn(instance, version, iid, out, outer);
-    return (HRESULT)0x80004005;
-}
-
-// Attach: open the log next to the DLL, hook zstd, apply exe patches, load
-// rules. Detach: log the dump counters and how many rules ever matched.
-BOOL __stdcall DllMain(HINSTANCE self, DWORD reason, LPVOID reserved) {
-    (void)reserved;
-    if (reason == DLL_PROCESS_DETACH) {
-        char line[128]; char* out = line;
+// Log the dump counters (debug builds) and how many rules ever matched.
+// Called from DllMain on DLL_PROCESS_DETACH.
+void report_shutdown(void) {
+    char line[128]; char* out = line;
 #if DEBUG_BUILD
-        out = append_str(out, "dumps: json="); out = append_dec(out, g_dump_json);
-        out = append_str(out, " bin="); out = append_dec(out, g_dump_bin);
-        out = append_str(out, " patched="); out = append_dec(out, g_dump_patched);
-        *out++ = '\r'; *out++ = '\n';
-        write_log(line, (DWORD)(out - line));
-        out = line;
+    out = append_str(out, "dumps: json="); out = append_dec(out, g_dump_json);
+    out = append_str(out, " bin="); out = append_dec(out, g_dump_bin);
+    out = append_str(out, " patched="); out = append_dec(out, g_dump_patched);
+    *out++ = '\r'; *out++ = '\n';
+    write_log(line, (DWORD)(out - line));
+    out = line;
 #endif
-        out = append_str(out, "matched "); out = append_dec(out, g_rule_match_total);
-        out = append_str(out, "/"); out = append_dec(out, g_rule_count); out = append_str(out, " rules");
-        *out++ = '\r'; *out++ = '\n';
-        write_log(line, (DWORD)(out - line));
-        return 1;
-    }
-    if (reason != DLL_PROCESS_ATTACH) return 1;
-    g_game_base = (char*)GetModuleHandleW((const WCHAR*)0);
-    g_self_module = self;
-    if (!is_game_process()) return 1;
-
-    WCHAR log_path[300]; DWORD path_len = GetModuleFileNameW(self, log_path, 300);
-    if (path_len && path_len < 280) {
-        append_wide_ascii(dll_dir_end(log_path), "dinput8_log.txt");
-        g_log_file = CreateFileW(log_path, GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE, 0, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, 0);
-        if (g_log_file == INVALID_HANDLE_VALUE) g_log_file = 0;
-    }
-    if (g_log_file) {
-        char line[96]; char* out = line;
-        out = append_str(out, g_banner);
-        *out++ = '\r'; *out++ = '\n';
-        write_log(line, (DWORD)(out - line));
-    }
-    install_zstd_hook();
-    ensure_exe_patches();
-    load_rules();
-    return 1;
+    out = append_str(out, "matched "); out = append_dec(out, g_rule_match_total);
+    out = append_str(out, "/"); out = append_dec(out, g_rule_count); out = append_str(out, " rules");
+    *out++ = '\r'; *out++ = '\n';
+    write_log(line, (DWORD)(out - line));
 }
-
-#ifdef __cplusplus
-}
-#endif

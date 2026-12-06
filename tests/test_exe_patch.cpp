@@ -1,4 +1,7 @@
-#include "../src/dinput8_proxy.cpp"
+#include "exe_aspect_patches.h"
+#include "../src/aspect_ratio_fix.h"
+#include <windows.h>
+#include <string.h>
 
 // Builds a synthetic mapped image with one section (raw 0, virtual 0x1000),
 // places the table's "before" bytes at the mapped offsets, then applies the
@@ -24,12 +27,11 @@ int main(void) {
         memcpy(img + 0x1000 + p->file_offset, p->before, p->n);
     }
 
-    g_game_base = (char*)img;
-    if (!apply_exe_patches()) return 3;
+    if (!apply_exe_patches((char*)img)) return 3;
     for (unsigned int i = 0; i < EXE_ASPECT_PATCH_COUNT; i++) {
         const ExeAspectPatch* p = &g_exe_aspect_patches[i];
         if (memcmp(img + 0x1000 + p->file_offset, p->after, p->n)) return 4;
     }
-    if (!apply_exe_patches()) return 5;
+    if (!apply_exe_patches((char*)img)) return 5;
     return 0;
 }

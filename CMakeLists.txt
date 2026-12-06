@@ -39,9 +39,15 @@ add_custom_command(
   VERBATIM)
 
 # C-shaped code, compiled as C++.
+set(PROXY_SOURCES
+  "${SRC_DIR}/main.cpp"
+  "${SRC_DIR}/utils.cpp"
+  "${SRC_DIR}/zstd_hook.cpp"
+  "${SRC_DIR}/aspect_ratio_fix.cpp")
+
 function(add_proxy_dll target output_name debug_build)
   add_library(${target} SHARED
-    "${SRC_DIR}/dinput8_proxy.cpp" "${RULES_HEADER}" "${EXE_PATCHES_HEADER}")
+    ${PROXY_SOURCES} "${RULES_HEADER}" "${EXE_PATCHES_HEADER}")
   set_target_properties(${target} PROPERTIES
     OUTPUT_NAME "${output_name}"
     PREFIX ""
@@ -64,7 +70,7 @@ file(WRITE "${TEST_FIXTURE_DIR}/page.json" "TOKEN\r\nTOKEN\r\n")
 file(WRITE "${TEST_FIXTURE_DIR}/patches/test.rule" "# test rule: TOKEN -> PATCH\nfind=VE9LRU4=\nreplace=UEFUQ0g=\n")
 
 add_executable(test_c_rule
-  "${TESTS_DIR}/test_c_rule.cpp" "${RULES_HEADER}" "${EXE_PATCHES_HEADER}")
+  "${TESTS_DIR}/test_c_rule.cpp" ${PROXY_SOURCES} "${RULES_HEADER}" "${EXE_PATCHES_HEADER}")
 set_target_properties(test_c_rule PROPERTIES
   RUNTIME_OUTPUT_DIRECTORY "${TEST_FIXTURE_DIR}"
   CROSSCOMPILING_EMULATOR wine)
@@ -72,7 +78,7 @@ target_include_directories(test_c_rule PRIVATE "${GENERATED_DIR}")
 target_compile_definitions(test_c_rule PRIVATE DEBUG_BUILD=1 APP_VERSION="${APP_VERSION}")
 
 add_executable(test_exe_patch
-  "${TESTS_DIR}/test_exe_patch.cpp" "${RULES_HEADER}" "${EXE_PATCHES_HEADER}")
+  "${TESTS_DIR}/test_exe_patch.cpp" ${PROXY_SOURCES} "${RULES_HEADER}" "${EXE_PATCHES_HEADER}")
 set_target_properties(test_exe_patch PROPERTIES
   RUNTIME_OUTPUT_DIRECTORY "${TEST_FIXTURE_DIR}"
   CROSSCOMPILING_EMULATOR wine)
