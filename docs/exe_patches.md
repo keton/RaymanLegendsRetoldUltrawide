@@ -5,7 +5,7 @@ modified, so there is no backup/restore step and no per-file installer.
 
 ## Standalone table
 
-`exe_aspect.json` in this repo is the source of truth:
+`patches/exe_aspect.json` in this repo is the source of truth:
 
 - exe name and variant description;
 - original and universal SHA-256 values;
@@ -51,7 +51,7 @@ The preflight prevents a partially patched image. Known builds:
 | local hudcanvas | `10b05df55cb69d2fa714276f77491ec791494a799104c23fab038b88327e25c7` | universal + extra HUD constant |
 
 The local `hudcanvas` exe has four extra bytes at `0x32DB7A1` / `0x32DB7AE`
-(a HUD aspect constant) that are **not** in `exe_aspect.json`. The DLL treats
+(a HUD aspect constant) that are **not** in `patches/exe_aspect.json`. The DLL treats
 the universal sites as already patched and leaves the extra alone. If that
 extra becomes required, add it as a separate site in the JSON with its own
 before/after and document it here.
@@ -88,7 +88,7 @@ exe site projection call off=1bbe753 rva=1bbf153 before
 
 ## Updating for a new game build
 
-1. Edit `exe_aspect.json`: offsets, before/after bytes, hashes, notes.
+1. Edit `patches/exe_aspect.json`: offsets, before/after bytes, hashes, notes.
 2. Run `./build.sh`. It regenerates `build/linux-mingw/generated/exe_aspect_patches.h`, builds both
    DLLs, and runs the tests.
 3. Verify the table independently: apply the JSON `after` bytes to the new

@@ -125,7 +125,7 @@ The loader dumps decompressed chunks with a 65536-byte maximum; the final chunk
 can be shorter. Convert an absolute SDPX offset to a chunk with
 `page = offset // 65536` and `page_offset = offset % 65536`. For the onboarding
 asset, page 2 starts at absolute `0x10000`, so subtract `0x10000` from the
-absolute offsets. `tools/test_rule.py --page` expects one decompressed chunk,
+absolute offsets. `tests/test_rule.py --page` expects one decompressed chunk,
 not the full asset.
 
 Keep the replacement the same length as the match.
@@ -139,7 +139,7 @@ boundary; such a rule could never match one decompressed page.
 python3 "$TOOLS/phoenix_graph.py" rule "$ASSET" \
   --widget OnboardingGenericPrompt \
   --aspect-ratio Height \
-  -o "./rules/baked_onboarding_generic_aspect.rule"
+  -o "./patches/onboarding_generic_aspect.rule"
 ```
 
 The generated anchor covers the widget ObjectID, class CRC, bit count, presence
@@ -162,7 +162,7 @@ generated rules for the same widget therefore overlap: applying one changes
 bytes that the other's `find` requires, so the second stops matching. Generate
 a single rule with every desired field, or keep only one rule per widget.
 
-`tools/test_rule.py` applies rules sequentially to the current buffer and fails
+`tests/test_rule.py` applies rules sequentially to the current buffer and fails
 unless every rule matches exactly once. It exits nonzero on a no-match or a
 multiple-match, so an overlapping rule set fails instead of silently doing part
 of the work. It still validates only one page.
@@ -174,7 +174,7 @@ header accurate about the source value and the new value.
 
 1. `phoenix_graph.py roundtrip <patched>` still reports exact bytes.
 2. Apply the rule to the relevant dump page and run
-   `tools/test_rule.py --page <dump> --rules-dir rules --apply`.
+   `tests/test_rule.py --page <dump> --rules-dir patches --apply`.
 3. Confirm the rule matches exactly once. The debug DLL log prints
    `hits=1 off=...`.
 4. Hand-built rules only: check the match does not straddle two decompressed
@@ -182,10 +182,10 @@ header accurate about the source value and the new value.
 5. Test in game one rule at a time, and prefer an enum fix over a static Scale
    when the bug depends on aspect ratio.
 6. Optional local golden check:
-   `python3 tools/test_rules_golden.py --assets ./game_assets` (or pass
+   `python3 tests/test_rules_golden.py --assets ./game_assets` (or pass
    `--page <dump>`). It derives the page from the extracted asset tree, then
    verifies the page hash, per-rule hits/offsets, and final patched hash from
-   `testdata/onboarding_page_golden.json`; without either input it skips.
+   `tests/data/onboarding_page_golden.json`; without either input it skips.
 
 ## 7. When the field is not modeled
 

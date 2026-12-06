@@ -18,22 +18,23 @@ endif()
 
 set(SRC_DIR "${CMAKE_CURRENT_SOURCE_DIR}/src")
 set(TOOLS_DIR "${CMAKE_CURRENT_SOURCE_DIR}/tools")
+set(TESTS_DIR "${CMAKE_CURRENT_SOURCE_DIR}/tests")
 set(GENERATED_DIR "${CMAKE_CURRENT_BINARY_DIR}/generated")
 file(MAKE_DIRECTORY "${GENERATED_DIR}")
 set(RULES_HEADER "${GENERATED_DIR}/rules_baked.h")
 set(EXE_PATCHES_HEADER "${GENERATED_DIR}/exe_aspect_patches.h")
 
-file(GLOB RULE_FILES CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/rules/*.rule")
+file(GLOB RULE_FILES CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/patches/*.rule")
 add_custom_command(
   OUTPUT "${RULES_HEADER}"
-  COMMAND Python3::Interpreter "${TOOLS_DIR}/bake_rules.py" "${CMAKE_CURRENT_SOURCE_DIR}/rules" "${RULES_HEADER}"
+  COMMAND Python3::Interpreter "${TOOLS_DIR}/bake_rules.py" "${CMAKE_CURRENT_SOURCE_DIR}/patches" "${RULES_HEADER}"
   DEPENDS ${RULE_FILES} "${TOOLS_DIR}/bake_rules.py"
   COMMENT "Baking rules"
   VERBATIM)
 add_custom_command(
   OUTPUT "${EXE_PATCHES_HEADER}"
-  COMMAND Python3::Interpreter "${TOOLS_DIR}/bake_exe_patches.py" "${CMAKE_CURRENT_SOURCE_DIR}/exe_aspect.json" "${EXE_PATCHES_HEADER}"
-  DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/exe_aspect.json" "${TOOLS_DIR}/bake_exe_patches.py"
+  COMMAND Python3::Interpreter "${TOOLS_DIR}/bake_exe_patches.py" "${CMAKE_CURRENT_SOURCE_DIR}/patches/exe_aspect.json" "${EXE_PATCHES_HEADER}"
+  DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/patches/exe_aspect.json" "${TOOLS_DIR}/bake_exe_patches.py"
   COMMENT "Baking exe patches"
   VERBATIM)
 
@@ -57,32 +58,32 @@ add_proxy_dll(dinput8_debug dinput8_debug 1)
 
 enable_testing()
 
-set(TEST_DIR "${CMAKE_CURRENT_BINARY_DIR}/tests")
-file(MAKE_DIRECTORY "${TEST_DIR}/rules")
-file(WRITE "${TEST_DIR}/page.json" "TOKEN\r\nTOKEN\r\n")
-file(WRITE "${TEST_DIR}/rules/test.rule" "# test rule: TOKEN -> PATCH\nfind=VE9LRU4=\nreplace=UEFUQ0g=\n")
+set(TEST_FIXTURE_DIR "${CMAKE_CURRENT_BINARY_DIR}/tests")
+file(MAKE_DIRECTORY "${TEST_FIXTURE_DIR}/patches")
+file(WRITE "${TEST_FIXTURE_DIR}/page.json" "TOKEN\r\nTOKEN\r\n")
+file(WRITE "${TEST_FIXTURE_DIR}/patches/test.rule" "# test rule: TOKEN -> PATCH\nfind=VE9LRU4=\nreplace=UEFUQ0g=\n")
 
 add_executable(test_c_rule
-  "${TOOLS_DIR}/test_c_rule.cpp" "${RULES_HEADER}" "${EXE_PATCHES_HEADER}")
+  "${TESTS_DIR}/test_c_rule.cpp" "${RULES_HEADER}" "${EXE_PATCHES_HEADER}")
 set_target_properties(test_c_rule PROPERTIES
-  RUNTIME_OUTPUT_DIRECTORY "${TEST_DIR}"
+  RUNTIME_OUTPUT_DIRECTORY "${TEST_FIXTURE_DIR}"
   CROSSCOMPILING_EMULATOR wine)
 target_include_directories(test_c_rule PRIVATE "${GENERATED_DIR}")
 target_compile_definitions(test_c_rule PRIVATE DEBUG_BUILD=1 APP_VERSION="${APP_VERSION}")
 
 add_executable(test_exe_patch
-  "${TOOLS_DIR}/test_exe_patch.cpp" "${RULES_HEADER}" "${EXE_PATCHES_HEADER}")
+  "${TESTS_DIR}/test_exe_patch.cpp" "${RULES_HEADER}" "${EXE_PATCHES_HEADER}")
 set_target_properties(test_exe_patch PROPERTIES
-  RUNTIME_OUTPUT_DIRECTORY "${TEST_DIR}"
+  RUNTIME_OUTPUT_DIRECTORY "${TEST_FIXTURE_DIR}"
   CROSSCOMPILING_EMULATOR wine)
 target_include_directories(test_exe_patch PRIVATE "${GENERATED_DIR}")
 target_compile_definitions(test_exe_patch PRIVATE DEBUG_BUILD=0 APP_VERSION="${APP_VERSION}")
 
-add_test(NAME c_rule COMMAND test_c_rule WORKING_DIRECTORY "${TEST_DIR}")
-add_test(NAME exe_patch COMMAND test_exe_patch WORKING_DIRECTORY "${TEST_DIR}")
+add_test(NAME c_rule COMMAND test_c_rule WORKING_DIRECTORY "${TEST_FIXTURE_DIR}")
+add_test(NAME exe_patch COMMAND test_exe_patch WORKING_DIRECTORY "${TEST_FIXTURE_DIR}")
 add_test(NAME rule_synthetic
-  COMMAND Python3::Interpreter "${TOOLS_DIR}/test_rule_synthetic.py"
+  COMMAND Python3::Interpreter "${TESTS_DIR}/test_rule_synthetic.py"
   WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}")
 add_test(NAME phoenix_synthetic
-  COMMAND Python3::Interpreter "${TOOLS_DIR}/test_phoenix_synthetic.py"
+  COMMAND Python3::Interpreter "${TESTS_DIR}/test_phoenix_synthetic.py"
   WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}")

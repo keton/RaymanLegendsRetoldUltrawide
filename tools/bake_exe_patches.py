@@ -50,7 +50,7 @@ def main():
         lines.append(f"//   0x{off:X}  {role}")
     lines += [
         "//",
-        "// Update: edit exe_aspect.json, run this tool (or ./build.sh), verify",
+        "// Update: edit patches/exe_aspect.json, run this tool (or ./build.sh), verify",
         "// the universal hash, then run the game.",
         "//",
     ]

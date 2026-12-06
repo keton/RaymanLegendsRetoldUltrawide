@@ -246,7 +246,7 @@ static void log_rule_list(const char* source) {
     }
 }
 
-// Fill g_rules once: debug builds scan rules\*.rule next to this DLL, release
+// Fill g_rules once: debug builds scan patches\*.rule next to this DLL, release
 // builds copy the baked arrays.
 static void load_rules(void) {
     if (g_rules_loaded) return;
@@ -256,17 +256,17 @@ static void load_rules(void) {
     DWORD path_len = GetModuleFileNameW(g_self_module, search_path, 300);
     if (!path_len || path_len >= 250) { log_rule_list("folder (dll path)"); return; }
     WCHAR* dir_end = dll_dir_end(search_path);
-    append_wide_ascii(dir_end, "rules\\*.rule");
+    append_wide_ascii(dir_end, "patches\\*.rule");
     WIN32_FIND_DATAW found;
     HANDLE find_handle = FindFirstFileW(search_path, &found);
     if (!find_handle || find_handle == INVALID_HANDLE_VALUE) { log_rule_list("folder (missing)"); return; }
     do {
         if (found.cFileName[0] == '.') continue;
-        // 249-unit dir + "rules\" + 200-unit file name + NUL.
+        // 249-unit dir + "patches\" + 200-unit file name + NUL.
         WCHAR rule_path[560];
         unsigned int dir_len = (unsigned int)(dir_end - search_path);
         memcpy(rule_path, search_path, dir_len * sizeof(WCHAR));
-        WCHAR* path_out = append_wide_ascii(rule_path + dir_len, "rules\\");
+        WCHAR* path_out = append_wide_ascii(rule_path + dir_len, "patches\\");
         for (int i = 0; found.cFileName[i] && i < 200; i++) *path_out++ = found.cFileName[i];
         *path_out = 0;
         char rule_name[48]; int len = 0;
@@ -414,7 +414,7 @@ static void apply_rules(unsigned char* page, unsigned int len) {
 #endif
 }
 
-// The exe table in exe_aspect.json uses file offsets. Map each one through
+// The exe table in patches/exe_aspect.json uses file offsets. Map each one through
 // the mapped PE section table so a changed section layout does not silently
 // point at the wrong bytes. Returns 0 when the offset is not inside a section.
 static unsigned int file_offset_to_rva(unsigned int file_offset) {

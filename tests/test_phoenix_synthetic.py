@@ -17,7 +17,7 @@ import sys
 import uuid
 from pathlib import Path
 
-TOOLS = Path(__file__).resolve().parent
+TOOLS = Path(__file__).resolve().parent.parent / "tools"
 sys.path.insert(0, str(TOOLS))
 
 from phoenix import (  # noqa: E402

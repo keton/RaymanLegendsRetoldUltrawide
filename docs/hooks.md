@@ -8,8 +8,8 @@ Two builds:
 
 | file | rules | dumps | log |
 |---|---|---|---|
-| `bin/dinput8.dll` (release) | baked from `rules/*.rule` | none | short |
-| `bin/dinput8_debug.dll` (debug) | `rules\*.rule` next to the DLL | `dumps/json`, `dumps/bin`, `dumps/patched` | detailed |
+| `bin/dinput8.dll` (release) | baked from `patches/*.rule` | none | short |
+| `bin/dinput8_debug.dll` (debug) | `patches\*.rule` next to the DLL | `dumps/json`, `dumps/bin`, `dumps/patched` | detailed |
 
 `./build.sh` builds both through the `linux-mingw` CMake preset, bakes the
 release rules, and runs the CTest suite (Python synthetic tests plus the C
@@ -18,7 +18,7 @@ which is compiled as C++17; its DLL entry points are `extern "C"`.
 
 To use either build, copy it next to `RaymanLegendsRetold_steam.exe` as
 `dinput8.dll`. The release build needs no rules folder; the debug build reads
-`rules\*.rule` next to the DLL. Remove `dinput8.dll` to restore the game. The
+`patches\*.rule` next to the DLL. Remove `dinput8.dll` to restore the game. The
 debug build writes dumps and a long log; use the release build for play.
 
 ## Active hook: engine zstd wrapper
@@ -124,9 +124,9 @@ does not need file I/O hooks; dumps and rules use direct Win32 calls.
 ## Exe aspect patches
 
 The same DLL also applies the universal aspect-ratio fix from
-`exe_aspect.json` in memory, independent of the zstd hook:
+`patches/exe_aspect.json` in memory, independent of the zstd hook:
 
-- `exe_aspect.json` is the standalone table; the build generates
+- `patches/exe_aspect.json` is the standalone table; the build generates
   `build/linux-mingw/generated/exe_aspect_patches.h` from it via
   `tools/bake_exe_patches.py`.
 - `apply_exe_patches` maps the file offsets through the live PE section table,

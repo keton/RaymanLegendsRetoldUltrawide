@@ -8,17 +8,17 @@
   },
   "rules": [
     {
-      "name": "baked_onboarding_generic_aspect",
+      "name": "onboarding_generic_aspect",
       "hits": 1,
       "offset": 57294
     },
     {
-      "name": "baked_onboarding_move_aspect",
+      "name": "onboarding_move_aspect",
       "hits": 1,
       "offset": 57572
     },
     {
-      "name": "baked_onboarding_murphy_aspect",
+      "name": "onboarding_murphy_aspect",
       "hits": 1,
       "offset": 57841
     }

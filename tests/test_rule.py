@@ -2,13 +2,17 @@
 """Test text .rule files against a dumped decompressed page.
 
 Each rule must match exactly once in the buffer left by the previous rule.
-Usage: test_rule.py --page dumps/json/page_62319_<hash> [--rules-dir rules]
+Usage: test_rule.py --page dumps/json/page_62319_<hash> [--rules-dir patches]
 """
 import argparse
 import glob
 import os
 import sys
 from collections import namedtuple
+from pathlib import Path
+
+TOOLS = Path(__file__).resolve().parent.parent / "tools"
+sys.path.insert(0, str(TOOLS))
 
 from rule_format import RuleFormatError, parse_rule
 
@@ -53,7 +57,7 @@ def apply_rules(page: bytes, rules):
 def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--page", required=True)
-    ap.add_argument("--rules-dir", default="rules")
+    ap.add_argument("--rules-dir", default="patches")
     ap.add_argument("--apply", action="store_true")
     ap.add_argument("--out")
     args = ap.parse_args()

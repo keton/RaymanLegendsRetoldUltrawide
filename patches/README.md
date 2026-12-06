@@ -1,4 +1,7 @@
-# Rule files
+# Patches
+
+This folder holds the `.rule` patches and `exe_aspect.json`, the exe aspect
+patch table. Copy the whole folder next to `dinput8.dll` for a debug build.
 
 One rule per `.rule` file: base64 `find=` and `replace=` lines plus comments.
 The asset format, field offsets, and enum values are in
@@ -22,7 +25,7 @@ replace=<base64 of the bytes to write>
 - `find` and `replace` must decode to the same nonzero length.
 - Every occurrence on a page is replaced.
 - Lines starting with `#` and blank lines are ignored.
-- The debug DLL loads `rules\*.rule` next to the DLL.
+- The debug DLL loads `patches\*.rule` next to the DLL.
 - The release DLL bakes these files at build time via `tools/bake_rules.py`
   into the build tree (`build/linux-mingw/generated/rules_baked.h`); it does not
   read the folder.
@@ -38,7 +41,7 @@ desired field, or replace the old rule.
 Validate a rule against a dump before using it:
 
 ```
-python3 tools/test_rule.py --page <dump> --rules-dir rules --apply
+python3 tests/test_rule.py --page <dump> --rules-dir patches --apply
 ```
 
 `test_rule.py` applies rules in order to the current buffer and exits nonzero

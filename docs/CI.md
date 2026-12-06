@@ -40,11 +40,13 @@ The artifact `dinput8-build` contains:
 dinput8.dll
 dinput8_debug.dll
 RaymanLegendsRetoldUltrawideFix-<version>.zip
-rules/
+patches/
 ```
 
 Branch artifacts are retained 90 days. Tag releases attach the two DLLs and
-the zip; the draft keeps the same files permanently once published.
+the zip; the draft keeps the same files permanently once published. The
+package's `patches/` folder is the runtime folder the debug DLL reads; it is
+populated from the repo's `patches/*.rule`.
 
 ## Build system
 
@@ -56,13 +58,16 @@ CMake 3.21+ with the `linux-mingw` preset:
 - `CMakePresets.json` fixes the build directory (`build/linux-mingw`) and the
   `Release` build type.
 - `CMakeLists.txt` builds `bin/dinput8.dll` and `bin/dinput8_debug.dll` and
-  generates `rules_baked.h` and `exe_aspect_patches.h` under `build/linux-mingw/generated/` as build
-  outputs when their inputs change.
+  generates `rules_baked.h` and `exe_aspect_patches.h` under
+  `build/linux-mingw/generated/` from `patches/*.rule` and
+  `patches/exe_aspect.json` when their inputs change.
 - `src/dinput8_proxy.cpp` keeps its C shape but is compiled as C++17; the DLL
   entry points are inside an `extern "C"` block.
 - The rule/exe-patch tests are built by CMake and run by CTest under Wine
   (`CROSSCOMPILING_EMULATOR` on the test targets). The Python tests are CTest
-  entries too. `build.sh` is only a preset wrapper.
+  entries too. Test sources and the golden manifest live in `tests/`
+  (`tests/data/`); they import shared code from `tools/`. `build.sh` is only
+  a preset wrapper.
 
 ## Local reproduction
 
@@ -87,7 +92,7 @@ statically; their only DLL imports are `KERNEL32.dll` and `msvcrt.dll`.
 
 ## Rule tests
 
-CTest runs `tools/test_rule_synthetic.py` (and `tools/test_phoenix_synthetic.py`)
+CTest runs `tests/test_rule_synthetic.py` (and `tests/test_phoenix_synthetic.py`)
 next to the C tests. The rule test builds a synthetic page from authored rule
 bytes and covers independent rules, overlapping rules in both orders, a
 no-match rule, the page-fit check used to reject an anchor that crosses a
@@ -97,12 +102,12 @@ It needs no game data.
 The real-page golden test is local-only. Point it at the extracted asset tree:
 
 ```
-python3 tools/test_rules_golden.py --assets ./game_assets
+python3 tests/test_rules_golden.py --assets ./game_assets
 ```
 
 The manifest names the asset and a 0-based 64 KiB chunk; the test slices that
 page, checks its SHA-256, each rule's hit count and offset, and the final
-patched SHA-256 against `testdata/onboarding_page_golden.json`. A live dump
+patched SHA-256 against `tests/data/onboarding_page_golden.json`. A live dump
 still works with `--page` or `RAYMAN_DUMP_PAGE`. A game update that changes the
 page fails with `unsupported page`; review the change and refresh the manifest.
 Without a page or an assets tree it prints `SKIP` and exits 0, so public CI

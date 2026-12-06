@@ -13,10 +13,12 @@ import os
 import sys
 from pathlib import Path
 
-TOOLS = Path(__file__).resolve().parent
-ROOT = TOOLS.parent
-DEFAULT_MANIFEST = ROOT / "testdata" / "onboarding_page_golden.json"
-DEFAULT_RULES = ROOT / "rules"
+TESTS = Path(__file__).resolve().parent
+ROOT = TESTS.parent
+TOOLS = ROOT / "tools"
+sys.path.insert(0, str(TOOLS))
+DEFAULT_MANIFEST = TESTS / "data" / "onboarding_page_golden.json"
+DEFAULT_RULES = ROOT / "patches"
 DEFAULT_ASSETS = ROOT / "game_assets"
 
 
@@ -45,7 +47,6 @@ def main() -> int:
         print(f"error: manifest: {error}", file=sys.stderr)
         return 2
 
-    sys.path.insert(0, str(TOOLS))
     from phoenix import PAGE_SIZE
     from test_rule import RuleError, apply_rules, load_rules
 
