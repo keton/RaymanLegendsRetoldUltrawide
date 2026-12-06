@@ -1,7 +1,5 @@
 #include "../src/dinput8_proxy.c"
 
-void __main(void) {}
-
 // Builds a synthetic mapped image with one section (raw 0, virtual 0x1000),
 // places the table's "before" bytes at the mapped offsets, then applies the
 // real table. This exercises file_offset_to_rva + apply_exe_patches.
@@ -23,14 +21,14 @@ int main(void) {
 
     for (unsigned int i = 0; i < EXE_ASPECT_PATCH_COUNT; i++) {
         const ExeAspectPatch* p = &g_exe_aspect_patches[i];
-        copy_bytes(img + 0x1000 + p->file_offset, p->before, p->n);
+        memcpy(img + 0x1000 + p->file_offset, p->before, p->n);
     }
 
     g_game_base = (char*)img;
     if (!apply_exe_patches()) return 3;
     for (unsigned int i = 0; i < EXE_ASPECT_PATCH_COUNT; i++) {
         const ExeAspectPatch* p = &g_exe_aspect_patches[i];
-        if (!bytes_equal(img + 0x1000 + p->file_offset, p->after, p->n)) return 4;
+        if (memcmp(img + 0x1000 + p->file_offset, p->after, p->n)) return 4;
     }
     if (!apply_exe_patches()) return 5;
     return 0;

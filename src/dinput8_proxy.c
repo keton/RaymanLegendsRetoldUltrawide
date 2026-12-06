@@ -6,30 +6,8 @@
 //
 // The patch runs at the engine's zstd decompressor, after it writes the
 // decompressed page and before the loader consumes it.
-typedef unsigned long DWORD;
-typedef unsigned long long QWORD;
-typedef unsigned short WCHAR;
-typedef void* HANDLE;
-typedef void* HMODULE;
-typedef void* HINSTANCE;
-typedef void* LPVOID;
-typedef int BOOL;
-typedef long HRESULT;
-
-#define INVALID_HANDLE_VALUE ((HANDLE)(QWORD)-1)
-#define GENERIC_WRITE 0x40000000u
-#define GENERIC_READ 0x80000000u
-#define OPEN_EXISTING 3u
-#define FILE_SHARE_READ 1u
-#define FILE_SHARE_WRITE 2u
-#define CREATE_NEW 1u
-#define CREATE_ALWAYS 2u
-#define FILE_ATTRIBUTE_NORMAL 0x80u
-#define PAGE_READWRITE 4u
-#define PAGE_EXECUTE_READWRITE 0x40u
-#define MEM_RELEASE 0x8000u
-#define DLL_PROCESS_DETACH 0u
-#define DLL_PROCESS_ATTACH 1u
+#include <windows.h>
+#include <string.h>
 
 #ifndef DEBUG_BUILD
 #define DEBUG_BUILD 0
@@ -47,25 +25,6 @@ typedef long HRESULT;
 char g_banner[] __attribute__((section(".rodata.banner"))) =
     "Rayman Legends Retold Ultrawide Fix " APP_VERSION " " BUILD_KIND;
 
-__declspec(dllimport) HMODULE __stdcall GetModuleHandleW(const WCHAR*);
-__declspec(dllimport) DWORD __stdcall GetModuleFileNameW(HMODULE, WCHAR*, DWORD);
-__declspec(dllimport) HMODULE __stdcall LoadLibraryW(const WCHAR*);
-__declspec(dllimport) void* __stdcall GetProcAddress(HMODULE, const char*);
-__declspec(dllimport) DWORD __stdcall GetSystemDirectoryW(WCHAR*, DWORD);
-__declspec(dllimport) HANDLE __stdcall CreateFileW(const WCHAR*, DWORD, DWORD, void*, DWORD, DWORD, HANDLE);
-__declspec(dllimport) BOOL __stdcall CreateDirectoryW(const WCHAR*, void*);
-__declspec(dllimport) BOOL __stdcall ReadFile(HANDLE, void*, DWORD, DWORD*, void*);
-__declspec(dllimport) BOOL __stdcall WriteFile(HANDLE, const void*, DWORD, DWORD*, void*);
-__declspec(dllimport) BOOL __stdcall CloseHandle(HANDLE);
-__declspec(dllimport) BOOL __stdcall VirtualProtect(void*, QWORD, DWORD, DWORD*);
-__declspec(dllimport) void* __stdcall VirtualAlloc(void*, QWORD, DWORD, DWORD);
-__declspec(dllimport) BOOL __stdcall VirtualFree(void*, QWORD, DWORD);
-__declspec(dllimport) HANDLE __stdcall GetCurrentProcess(void);
-__declspec(dllimport) BOOL __stdcall FlushInstructionCache(HANDLE, const void*, QWORD);
-__declspec(dllimport) HANDLE __stdcall FindFirstFileW(const WCHAR*, void*);
-__declspec(dllimport) BOOL __stdcall FindNextFileW(HANDLE, void*);
-__declspec(dllimport) BOOL __stdcall FindClose(HANDLE);
-
 #if !DEBUG_BUILD
 #include "rules_baked.h"
 #endif
@@ -81,12 +40,11 @@ static int g_exe_patched;
 static int g_exe_patch_attempts;
 static volatile long g_exe_patch_lock;
 
-// Append a NUL-terminated literal to `out` and return the new end. Used
-// instead of snprintf because the CRT is not linked.
+// Append a NUL-terminated string to `out` and return the new end.
 static char* append_str(char* out, const char* text) { while (*text) *out++ = *text++; return out; }
 
 // Append a 64-bit value as lowercase hex, no zero padding.
-static char* append_hex(char* out, QWORD value) {
+static char* append_hex(char* out, ULONGLONG value) {
     char digits[17]; int len = 0;
     if (!value) { *out++ = '0'; return out; }
     while (value) { unsigned d = (unsigned)(value & 15); digits[len++] = (char)(d < 10 ? '0' + d : 'a' + d - 10); value >>= 4; }
@@ -95,7 +53,7 @@ static char* append_hex(char* out, QWORD value) {
 }
 
 // Append a 64-bit value as decimal.
-static char* append_dec(char* out, QWORD value) {
+static char* append_dec(char* out, ULONGLONG value) {
     char digits[24]; int len = 0;
     if (!value) { *out++ = '0'; return out; }
     while (value) { digits[len++] = (char)('0' + (value % 10)); value /= 10; }
@@ -103,14 +61,10 @@ static char* append_dec(char* out, QWORD value) {
     return out;
 }
 
-// Length of a NUL-terminated string; the CRT is not linked.
-static unsigned int text_length(const char* text) { unsigned int len = 0; while (text[len]) len++; return len; }
-
 // Where the file name starts in a module path, i.e. the end of its directory.
 // Callers append there to turn "C:\game\foo.exe" into a sibling path.
 static WCHAR* dll_dir_end(WCHAR* module_path) {
-    WCHAR* end = module_path;
-    while (*end) end++;
+    WCHAR* end = module_path + wcslen(module_path);
     while (end > module_path && end[-1] != '\\' && end[-1] != '/') end--;
     return end;
 }
@@ -125,18 +79,9 @@ static WCHAR* append_wide_ascii(WCHAR* out, const char* text) {
 
 // Case-insensitive substring test over two narrow strings.
 static int str_contains_ci(const char* haystack, const char* needle) {
-    for (; haystack && *haystack; haystack++) {
-        const char* h = haystack;
-        const char* n = needle;
-        while (*n && *h) {
-            char a = *h, b = *n;
-            if (a >= 'A' && a <= 'Z') a = (char)(a + 32);
-            if (b >= 'A' && b <= 'Z') b = (char)(b + 32);
-            if (a != b) break;
-            h++; n++;
-        }
-        if (!*n) return 1;
-    }
+    size_t needle_len = strlen(needle);
+    for (; haystack && *haystack; haystack++)
+        if (!_strnicmp(haystack, needle, needle_len)) return 1;
     return 0;
 }
 
@@ -181,30 +126,13 @@ static unsigned long long fnv1a64(const void* data, unsigned int len) {
     return hash;
 }
 
-// Copy `len` bytes (memcpy replacement; the CRT is not linked).
-static void copy_bytes(void* dst, const void* src, unsigned int len) {
-    unsigned char* d = (unsigned char*)dst;
-    const unsigned char* s = (const unsigned char*)src;
-    for (unsigned int i = 0; i < len; i++) d[i] = s[i];
-}
-
-// Compare `len` bytes (memcmp replacement).
-static int bytes_equal(const void* a, const void* b, unsigned int len) {
-    const unsigned char* x = (const unsigned char*)a;
-    const unsigned char* y = (const unsigned char*)b;
-    for (unsigned int i = 0; i < len; i++) if (x[i] != y[i]) return 0;
-    return 1;
-}
-
 // First occurrence of `needle` in `haystack`, or null. Naive scan is fine:
 // rules are few and pages are small.
 static unsigned char* find_bytes(const unsigned char* haystack, unsigned int haystack_len,
                                  const unsigned char* needle, unsigned int needle_len) {
     if (!needle_len || haystack_len < needle_len) return 0;
     for (unsigned int i = 0; i + needle_len <= haystack_len; i++) {
-        unsigned int j = 0;
-        while (j < needle_len && haystack[i + j] == needle[j]) j++;
-        if (j == needle_len) return (unsigned char*)(haystack + i);
+        if (!memcmp(haystack + i, needle, needle_len)) return (unsigned char*)(haystack + i);
     }
     return 0;
 }
@@ -225,14 +153,6 @@ static int g_rule_match_total;
 
 #if DEBUG_BUILD
 static int g_dump_json, g_dump_bin, g_dump_patched;
-
-typedef struct {
-    DWORD dwFileAttributes;
-    DWORD ftCreation[2], ftAccess[2], ftWrite[2];
-    DWORD nFileSizeHigh, nFileSizeLow, dwReserved0, dwReserved1;
-    WCHAR cFileName[260];
-    WCHAR cAlternateFileName[14];
-} WIN32_FIND_DATAW;
 
 // Value of one base64 character, or -1.
 static int base64_value(char c) {
@@ -266,12 +186,6 @@ static int base64_decode(const char* text, unsigned char* out, unsigned int cap)
     return (int)written;
 }
 
-// True when `text` starts with `prefix`.
-static int starts_with(const char* text, const char* prefix) {
-    while (*prefix) { if (*text++ != *prefix++) return 0; }
-    return 1;
-}
-
 // Parse one .rule file: "find=" and "replace=" base64 lines. On success the
 // decoded bytes are copied into VirtualAlloc memory and appended to g_rules.
 static int read_rule_file(const WCHAR* path, const char* rule_name) {
@@ -290,11 +204,11 @@ static int read_rule_file(const WCHAR* path, const char* rule_name) {
         char* line_end = line;
         while (*line_end && *line_end != '\n') line_end++;
         if (*line_end == '\n') *line_end++ = 0;
-        unsigned int line_len = text_length(line);
+        unsigned int line_len = (unsigned int)strlen(line);
         while (line_len && (line[line_len - 1] == '\r' || line[line_len - 1] == ' ' || line[line_len - 1] == '\t')) line[--line_len] = 0;
         if (line[0] && line[0] != '#') {
-            if (starts_with(line, "find=")) find_len = (unsigned int)base64_decode(line + 5, find_data, sizeof(find_data));
-            else if (starts_with(line, "replace=")) replace_len = (unsigned int)base64_decode(line + 8, replace_data, sizeof(replace_data));
+            if (!strncmp(line, "find=", 5)) find_len = (unsigned int)base64_decode(line + 5, find_data, sizeof(find_data));
+            else if (!strncmp(line, "replace=", 8)) replace_len = (unsigned int)base64_decode(line + 8, replace_data, sizeof(replace_data));
         }
         line = line_end;
     }
@@ -302,8 +216,8 @@ static int read_rule_file(const WCHAR* path, const char* rule_name) {
     unsigned char* find_copy = (unsigned char*)VirtualAlloc(0, find_len, 0x3000, PAGE_READWRITE);
     unsigned char* replace_copy = (unsigned char*)VirtualAlloc(0, replace_len, 0x3000, PAGE_READWRITE);
     if (!find_copy || !replace_copy) return 0;
-    copy_bytes(find_copy, find_data, find_len);
-    copy_bytes(replace_copy, replace_data, replace_len);
+    memcpy(find_copy, find_data, find_len);
+    memcpy(replace_copy, replace_data, replace_len);
     ByteRule* rule = &g_rules[g_rule_count];
     rule->find = find_copy;
     rule->replace = replace_copy;
@@ -351,7 +265,7 @@ static void load_rules(void) {
         // 249-unit dir + "rules\" + 200-unit file name + NUL.
         WCHAR rule_path[560];
         unsigned int dir_len = (unsigned int)(dir_end - search_path);
-        copy_bytes(rule_path, search_path, dir_len * sizeof(WCHAR));
+        memcpy(rule_path, search_path, dir_len * sizeof(WCHAR));
         WCHAR* path_out = append_wide_ascii(rule_path + dir_len, "rules\\");
         for (int i = 0; found.cFileName[i] && i < 200; i++) *path_out++ = found.cFileName[i];
         *path_out = 0;
@@ -380,14 +294,7 @@ static void load_rules(void) {
 // Literal ASCII search in a page buffer, used only to decide whether a page is
 // worth dumping.
 static int contains_text(const unsigned char* page, unsigned int len, const char* text) {
-    unsigned int text_len = text_length(text);
-    if (!text_len || len < text_len) return 0;
-    for (unsigned int i = 0; i + text_len <= len; i++) {
-        unsigned int j = 0;
-        while (j < text_len && page[i + j] == (unsigned char)text[j]) j++;
-        if (j == text_len) return 1;
-    }
-    return 0;
+    return find_bytes(page, len, (const unsigned char*)text, (unsigned int)strlen(text)) != 0;
 }
 
 // Guess whether a page is JSON: BOM or leading whitespace then '{'/'[', or a
@@ -471,7 +378,7 @@ static void apply_rules(unsigned char* page, unsigned int len) {
             unsigned char* hit = find_bytes(cursor, remaining, rule->find, rule->size);
             if (!hit) break;
             if (!hits) first_offset = (unsigned int)(hit - page);
-            copy_bytes(hit, rule->replace, rule->size);
+            memcpy(hit, rule->replace, rule->size);
             hits++;
             cursor = hit + rule->size;
             remaining = len - (unsigned int)(cursor - page);
@@ -541,8 +448,8 @@ static void log_exe_patch_sites(unsigned int* rva_by_site) {
         if (!rva_by_site[i]) out = append_str(out, " map-fail");
         else {
             unsigned char* site = (unsigned char*)g_game_base + rva_by_site[i];
-            if (bytes_equal(site, patch->after, patch->n)) out = append_str(out, " after");
-            else if (bytes_equal(site, patch->before, patch->n)) out = append_str(out, " before");
+            if (!memcmp(site, patch->after, patch->n)) out = append_str(out, " after");
+            else if (!memcmp(site, patch->before, patch->n)) out = append_str(out, " before");
             else out = append_str(out, " unknown");
         }
         *out++ = '\r'; *out++ = '\n';
@@ -564,8 +471,8 @@ static int apply_exe_patches(void) {
         rva_by_site[i] = file_offset_to_rva(patch->file_offset);
         site_addr[i] = rva_by_site[i] ? (unsigned char*)g_game_base + rva_by_site[i] : 0;
         if (!site_addr[i]) { unknown_build = 1; continue; }
-        if (bytes_equal(site_addr[i], patch->after, patch->n)) continue;
-        if (bytes_equal(site_addr[i], patch->before, patch->n)) { any_original = 1; continue; }
+        if (!memcmp(site_addr[i], patch->after, patch->n)) continue;
+        if (!memcmp(site_addr[i], patch->before, patch->n)) { any_original = 1; continue; }
         unknown_build = 1;
     }
 #if DEBUG_BUILD
@@ -583,7 +490,7 @@ static int apply_exe_patches(void) {
     for (unsigned int i = 0; i < EXE_ASPECT_PATCH_COUNT; i++) old_protect[i] = 0;
     for (unsigned int i = 0; i < EXE_ASPECT_PATCH_COUNT; i++) {
         const ExeAspectPatch* patch = &g_exe_aspect_patches[i];
-        if (!bytes_equal(site_addr[i], patch->before, patch->n)) continue;
+        if (memcmp(site_addr[i], patch->before, patch->n)) continue;
         if (!VirtualProtect(site_addr[i], patch->n, PAGE_EXECUTE_READWRITE, &old_protect[i])) {
             for (unsigned int j = 0; j < i; j++) {
                 if (!old_protect[j]) continue;
@@ -596,8 +503,8 @@ static int apply_exe_patches(void) {
     }
     for (unsigned int i = 0; i < EXE_ASPECT_PATCH_COUNT; i++) {
         const ExeAspectPatch* patch = &g_exe_aspect_patches[i];
-        if (!bytes_equal(site_addr[i], patch->before, patch->n)) continue;
-        copy_bytes(site_addr[i], patch->after, patch->n);
+        if (memcmp(site_addr[i], patch->before, patch->n)) continue;
+        memcpy(site_addr[i], patch->after, patch->n);
         FlushInstructionCache(GetCurrentProcess(), site_addr[i], patch->n);
     }
     for (unsigned int i = 0; i < EXE_ASPECT_PATCH_COUNT; i++) {
@@ -640,7 +547,7 @@ static long long __stdcall zstd_hook(void* src, unsigned int src_size, void* dst
     if (!sizes_logged && dst) {
         sizes_logged = 1;
         char line[96]; char* out = line;
-        out = append_str(out, "zstd: result="); out = append_dec(out, (QWORD)result);
+        out = append_str(out, "zstd: result="); out = append_dec(out, (ULONGLONG)result);
         out = append_str(out, " capacity="); out = append_dec(out, dst_size);
         *out++ = '\r'; *out++ = '\n';
         write_log(line, (DWORD)(out - line));
@@ -657,7 +564,7 @@ static long long __stdcall zstd_hook(void* src, unsigned int src_size, void* dst
 
 // Overwrite the first `prologue_len` bytes at `target` with `mov rax, hook;
 // jmp rax`, after copying them plus a jump back into a fresh trampoline.
-static int install_trampoline_hook(QWORD target, void* hook, int prologue_len, void** trampoline_out) {
+static int install_trampoline_hook(DWORD64 target, void* hook, int prologue_len, void** trampoline_out) {
     unsigned char* code = (unsigned char*)target;
     if (prologue_len < 12) return 0;
     void* mem = VirtualAlloc(0, 64, 0x3000, PAGE_EXECUTE_READWRITE);
@@ -668,7 +575,7 @@ static int install_trampoline_hook(QWORD target, void* hook, int prologue_len, v
     unsigned char* trampoline = (unsigned char*)mem;
     for (int i = 0; i < prologue_len; i++) trampoline[i] = code[i];
     trampoline[prologue_len] = 0x48; trampoline[prologue_len + 1] = 0xB8;
-    *(QWORD*)(trampoline + prologue_len + 2) = (QWORD)(target + prologue_len);
+    *(DWORD64*)(trampoline + prologue_len + 2) = (DWORD64)(target + prologue_len);
     trampoline[prologue_len + 10] = 0xFF; trampoline[prologue_len + 11] = 0xE0;
     DWORD old_protect = 0;
     if (!VirtualProtect(code, prologue_len, PAGE_EXECUTE_READWRITE, &old_protect)) {
@@ -677,7 +584,7 @@ static int install_trampoline_hook(QWORD target, void* hook, int prologue_len, v
         return 0;
     }
     code[0] = 0x48; code[1] = 0xB8;
-    *(QWORD*)(code + 2) = (QWORD)hook;
+    *(DWORD64*)(code + 2) = (DWORD64)hook;
     code[10] = 0xFF; code[11] = 0xE0;
     for (int i = 12; i < prologue_len; i++) code[i] = 0x90;
     VirtualProtect(code, prologue_len, old_protect, &old_protect);
@@ -700,7 +607,7 @@ static int install_zstd_hook(void) {
     for (int i = 0; i < 14; i++) {
         if (code[i] != prologue[i]) { log_zstd_hook_result(0); return 0; }
     }
-    if (!install_trampoline_hook((QWORD)code, (void*)zstd_hook, 14, (void**)&g_zstd_trampoline)) return 0;  // reason already logged
+    if (!install_trampoline_hook((DWORD64)code, (void*)zstd_hook, 14, (void**)&g_zstd_trampoline)) return 0;  // reason already logged
     g_zstd_hook_installed = 1;
     log_zstd_hook_result(1);
     return 1;
@@ -717,7 +624,7 @@ __declspec(dllexport) HRESULT __stdcall DirectInput8Create(void* instance, DWORD
             *out_path++ = '\\';
             append_wide_ascii(out_path, "dinput8.dll");
             HMODULE real_dll = LoadLibraryW(system_path);
-            if (real_dll) fn = (direct_input_create_fn)GetProcAddress(real_dll, "DirectInput8Create");
+            if (real_dll) fn = (direct_input_create_fn)(void*)GetProcAddress(real_dll, "DirectInput8Create");
         }
     }
     if (fn) return fn(instance, version, iid, out, outer);

@@ -1,7 +1,5 @@
 #include "../src/dinput8_proxy.c"
 
-void __main(void) {}
-
 // Load page.json, the single-rule fixture written by test_c_rule.sh.
 static int read_page_file(unsigned char** out, DWORD* out_len) {
     HANDLE file = CreateFileW(L"page.json", GENERIC_READ, FILE_SHARE_READ, 0, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, 0);
@@ -30,7 +28,7 @@ static void add_rule(const char* find, const char* replace, const char* name) {
     ByteRule* rule = &g_rules[g_rule_count];
     rule->find = (const unsigned char*)find;
     rule->replace = (const unsigned char*)replace;
-    rule->size = text_length(find);
+    rule->size = (unsigned int)strlen(find);
     int len = 0;
     for (; name[len] && len < 47; len++) rule->name[len] = name[len];
     rule->name[len] = 0;
@@ -40,10 +38,10 @@ static void add_rule(const char* find, const char* replace, const char* name) {
 // Apply the current rules to `input` and require `expected` present and
 // `forbidden` absent.
 static int apply_case(const char* input, const char* expected, const char* forbidden) {
-    unsigned int len = text_length(input);
+    unsigned int len = (unsigned int)strlen(input);
     unsigned char* page = (unsigned char*)VirtualAlloc(0, len ? len : 1, 0x3000, PAGE_READWRITE);
     if (!page) return 0;
-    copy_bytes(page, input, len);
+    memcpy(page, input, len);
     apply_rules(page, len);
     int ok = contains_text(page, len, expected);
     if (forbidden) ok = ok && !contains_text(page, len, forbidden);

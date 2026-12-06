@@ -53,9 +53,10 @@ the zip; the draft keeps the same files permanently once published.
 APP_VERSION=v1.2.3 ./build.sh   # tag-like version
 ```
 
-The build auto-detects the mingw import library path for Fedora
-(`/usr/x86_64-w64-mingw32/sys-root/mingw/lib`) or Ubuntu/Debian
-(`/usr/x86_64-w64-mingw32/lib`).
+The build auto-detects the mingw header and import library path for Fedora
+(`/usr/x86_64-w64-mingw32/sys-root/mingw/{include,lib}`) or Ubuntu/Debian
+(`/usr/x86_64-w64-mingw32/{include,lib}`). The DLLs link the mingw CRT
+statically; their only DLL imports are `KERNEL32.dll` and `msvcrt.dll`.
 
 ## Rule tests
 
