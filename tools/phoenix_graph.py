@@ -5,10 +5,11 @@ The extraction pipeline stores these assets as SDPX containers: a 20-byte
 header, the original pretty-printed source JSON, and a baked ``PHX*`` graph.
 Retail builds load the graph, not the JSON.
 
-This module models the baked scene graph far enough to locate arbitrary
-``WidgetInstance`` subclasses and to read/write their transform and layout
-fields.  Container/Group widget records are decoded and re-encoded in full and
-verified byte-identical on the shipped corpus (see ``verify_phoenix.py``).
+This module models the baked scene graph: the tail header type table, the root
+object header, and every ``WidgetInstance`` subclass. Container, Group, Image,
+and Label widget records are decoded and re-encoded in full and verified
+byte-identical on the shipped corpus (see ``verify_phoenix.py``). Root object
+bodies, binders, animations, and font data are preserved byte-for-byte.
 
 No third-party dependencies.
 """
@@ -46,7 +47,7 @@ MAGIC_TYPES = {
     b"PHXFF": "FallbackFontAsset",
     b"PHXLF": "LocalizedFontAsset",
     b"PHXBE": "WidgetTypeTemplate",
-    b"PHXFD": "FormatDescriptor",
+    b"PHXFD": "FontDescriptorAsset",
 }
 
 # The baked graph identifies classes by CRC32 of the class name.
@@ -57,7 +58,12 @@ WIDGET_CLASSES = (
     "ImageWidgetInstance",
     "LabelWidgetInstance",
 )
-FULL_RECORD_CLASSES = {"ContainerWidgetInstance", "GroupInstance"}
+FULL_RECORD_CLASSES = {
+    "ContainerWidgetInstance",
+    "GroupInstance",
+    "ImageWidgetInstance",
+    "LabelWidgetInstance",
+}
 
 # Confirmed enum codomains (serialized as little-endian u32).
 ANCHOR_POINT = {
@@ -98,6 +104,30 @@ MASK_MODE = {
     "EndInclusive": 5,
     "MiddleInclusive": 7,
 }
+IMAGE_TEXTURE_FILTERING = {
+    "Nearest": 0,
+    "Bilinear": 1,
+    "Trilinear": 2,
+    "Inherited": 3,
+}
+IMAGE_TEXTURE_ADDRESSING = {
+    "ClampToBorder": 0,
+    "ClampToEdge": 1,
+    "Repeat": 2,
+}
+IMAGE_DYNAMIC_IMAGE_SIZING = {
+    "PreserveScale": 0,
+    "PreserveSize": 1,
+}
+IMAGE_FILL_MODE = {
+    "Stretch": 0,
+    "KeepAspectRatio": 1,
+    "Cover": 2,
+}
+LABEL_RESIZE_ANCHOR = {
+    "TextBounds": 0,
+    "InitialBaseline": 1,
+}
 
 ENUMS = {
     "AnchorPoint": ANCHOR_POINT,
@@ -105,6 +135,11 @@ ENUMS = {
     "AspectRatio": ASPECT_RATIO,
     "BlendingMode": BLENDING_MODE,
     "MaskMode": MASK_MODE,
+    "InstanceTextureFiltering": IMAGE_TEXTURE_FILTERING,
+    "TextureAddressingMode": IMAGE_TEXTURE_ADDRESSING,
+    "DynamicImageSizing": IMAGE_DYNAMIC_IMAGE_SIZING,
+    "FillMode": IMAGE_FILL_MODE,
+    "ResizeAnchor": LABEL_RESIZE_ANCHOR,
 }
 
 ANY_VALUE_TYPES = {
@@ -134,6 +169,9 @@ OFF_WRES = 53
 OFF_HRES = 57
 OFF_ASPECT = 61
 
+# The baked tail starts with magic + version bytes, then a type table at +16.
+TYPE_TABLE_OFFSET = 16
+
 # Decompressed SDPX pages are at most 64 KiB; a .rule anchor must fit one page.
 # shortcut: 65536 matches the observed loader chunking; raise it if the game changes.
 PAGE_SIZE = 65536
@@ -147,6 +185,56 @@ def rule_fits_page(record_offset: int, anchor_end: int, base: int) -> bool:
 def crc32_name(name: str) -> int:
     """Snowdrop class/property identifier: standard CRC32 of the name."""
     return zlib.crc32(name.encode("utf-8"))
+
+
+# Type-table names the tool can resolve without the game's format descriptor.
+TYPE_CLASS_NAMES = {
+    crc32_name(name): name
+    for name in (
+        *MAGIC_TYPES.values(),
+        *WIDGET_CLASSES,
+        "ColorType",
+        "Color",
+        "PropertyValue",
+        "ComponentInstance",
+        "EffectInstance",
+        "PropertyId",
+        "PropertyContainer",
+        "ConstantPropertyContainer",
+        "CustomPropertyContainer",
+        "DataProviderId",
+        "DataProviderContainer",
+        "CustomPropertyInstance",
+        "DataBinderInstance",
+        "AnimationInstance",
+        "TrackInstance",
+        "Float32TrackInstance",
+        "UInt32TrackInstance",
+        "Vector2TrackInstance",
+        "Vector3TrackInstance",
+        "Vector4TrackInstance",
+        "ColorTrackInstance",
+        "BooleanTrackInstance",
+        "StringTrackInstance",
+        "EnumTrackInstance",
+        "EventTrackInstance",
+        "ActionTrackInstance",
+        "EventActionTrackInstance",
+        "TrackKey",
+        "FloatKey",
+        "UInt32Key",
+        "Vector2Key",
+        "Vector3Key",
+        "Vector4Key",
+        "ColorKey",
+        "BooleanKey",
+        "StringKey",
+        "EnumEntry",
+        "ConversionRule",
+        "ConversionValue",
+        "EnumBindingInfo",
+    )
+}
 
 
 def enum_name(table: Dict[str, int], value: int) -> str:
@@ -245,6 +333,55 @@ class Reader:
             raise PhoenixError(f"truncated {count}-byte field at {self.pos:#x}")
         self.pos += count
         return value
+
+
+@dataclass
+class TypeTableEntry:
+    class_crc: int
+    type_id: bytes
+    instance_count: int
+    class_name: str = ""
+
+    def to_dict(self) -> Dict[str, Any]:
+        return {
+            "class_crc": self.class_crc,
+            "class_name": self.class_name,
+            "type_id": self.type_id.hex(),
+            "instance_count": self.instance_count,
+        }
+
+    @classmethod
+    def from_dict(cls, value: Dict[str, Any]) -> "TypeTableEntry":
+        return cls(
+            int(value["class_crc"]),
+            bytes.fromhex(value["type_id"]),
+            int(value["instance_count"]),
+            value.get("class_name", ""),
+        )
+
+
+def parse_type_table(tail: bytes) -> List[TypeTableEntry]:
+    """Parse the tail header's type table: count, then CRC32 + 16-byte id + varint count."""
+    if len(tail) <= TYPE_TABLE_OFFSET:
+        return []
+    r = Reader(tail, TYPE_TABLE_OFFSET)
+    count = r.u8()
+    entries: List[TypeTableEntry] = []
+    for _ in range(count):
+        if r.pos + 20 > len(tail):
+            raise PhoenixError(f"truncated type table at {r.pos:#x}")
+        class_crc = r.u32()
+        type_id = r.guid()
+        instance_count = r.varint()
+        entries.append(
+            TypeTableEntry(
+                class_crc,
+                type_id,
+                instance_count,
+                TYPE_CLASS_NAMES.get(class_crc, ""),
+            )
+        )
+    return entries
 
 
 class Writer:
@@ -486,6 +623,47 @@ def write_component(w: Writer, value: Dict[str, Any]) -> None:
     w.string(value["name"], value["name_flags"])
 
 
+EFFECT_CLASS_CRC = crc32_name("EffectInstance")
+EFFECT_BIT_COUNT = 5
+EFFECT_MASK = bytes.fromhex("78")
+
+
+def read_effect_instance(r: Reader) -> Dict[str, Any]:
+    class_crc, bit_count, mask = read_object_header(r)
+    if class_crc != EFFECT_CLASS_CRC or bit_count != EFFECT_BIT_COUNT or mask != EFFECT_MASK:
+        raise PhoenixError(
+            f"EffectInstance schema changed: crc={class_crc:#x} "
+            f"count={bit_count} mask={mask.hex()}"
+        )
+    bits = mask_bits(bit_count, mask)
+    unique_id = r.u32()
+    template_ref = read_ref(r)
+    debug_name, debug_name_flags = r.string()
+    image_count = r.u8()
+    images = [read_ref(r) for _ in range(image_count)]
+    return {
+        "class_crc": class_crc,
+        "bit_count": bit_count,
+        "mask": mask,
+        "bits": bits,
+        "unique_id": unique_id,
+        "template_ref": template_ref,
+        "debug_name": debug_name,
+        "debug_name_flags": debug_name_flags,
+        "images": images,
+    }
+
+
+def write_effect_instance(w: Writer, value: Dict[str, Any]) -> None:
+    w.raw(b"\x02\x00").u32(value["class_crc"]).u8(value["bit_count"]).raw(value["mask"])
+    w.u32(value["unique_id"])
+    write_ref(w, value["template_ref"])
+    w.string(value["debug_name"], value["debug_name_flags"])
+    w.u8(len(value["images"]))
+    for image in value["images"]:
+        write_ref(w, image)
+
+
 # --------------------------------------------------------------------------
 # JSON conversion for the nested object model
 # --------------------------------------------------------------------------
@@ -630,6 +808,51 @@ def component_from_json(value: Dict[str, Any]) -> Dict[str, Any]:
     }
 
 
+def effect_to_json(value: Dict[str, Any]) -> Dict[str, Any]:
+    return {
+        "class_crc": value["class_crc"],
+        "bit_count": value["bit_count"],
+        "mask": value["mask"].hex(),
+        "bits": value["bits"],
+        "unique_id": value["unique_id"],
+        "template_ref": ref_to_json(value["template_ref"]),
+        "debug_name": value["debug_name"],
+        "debug_name_flags": value["debug_name_flags"],
+        "images": [ref_to_json(image) for image in value["images"]],
+    }
+
+
+def effect_from_json(value: Dict[str, Any]) -> Dict[str, Any]:
+    return {
+        "class_crc": int(value["class_crc"]),
+        "bit_count": int(value["bit_count"]),
+        "mask": bytes.fromhex(value["mask"]),
+        "bits": value.get("bits", []),
+        "unique_id": int(value["unique_id"]),
+        "template_ref": ref_from_json(value["template_ref"]),
+        "debug_name": value["debug_name"],
+        "debug_name_flags": int(value["debug_name_flags"]),
+        "images": [ref_from_json(image) for image in value["images"]],
+    }
+
+
+CLASS_FIELD_REF_KEYS = {"image_ref", "loadable_asset_group_ref", "text_style_ref"}
+
+
+def class_fields_to_json(value: Dict[str, Any]) -> Dict[str, Any]:
+    return {
+        key: ref_to_json(item) if key in CLASS_FIELD_REF_KEYS else item
+        for key, item in value.items()
+    }
+
+
+def class_fields_from_json(value: Dict[str, Any]) -> Dict[str, Any]:
+    return {
+        key: ref_from_json(item) if key in CLASS_FIELD_REF_KEYS else item
+        for key, item in value.items()
+    }
+
+
 # --------------------------------------------------------------------------
 # Widget model
 # --------------------------------------------------------------------------
@@ -675,6 +898,8 @@ class Widget:
     # Full-record fields (Container/Group).
     property_values: List[Dict[str, Any]] = field(default_factory=list)
     components: List[Dict[str, Any]] = field(default_factory=list)
+    effects: List[Dict[str, Any]] = field(default_factory=list)
+    class_fields: Dict[str, Any] = field(default_factory=dict)
     game_object_ref: Tuple[int, int, Optional[bytes]] = (0, 0, None)
     enum_entry: int = 0
     effects_count: int = 0
@@ -777,6 +1002,8 @@ class Widget:
             "parsed_full": self.parsed_full,
             "property_values": [property_value_to_json(v) for v in self.property_values],
             "components": [component_to_json(v) for v in self.components],
+            "effects": [effect_to_json(v) for v in self.effects],
+            "class_fields": class_fields_to_json(self.class_fields),
             "game_object_ref": ref_to_json(self.game_object_ref),
             "enum_entry": self.enum_entry,
             "effects_count": self.effects_count,
@@ -829,6 +1056,8 @@ class Widget:
             parsed_full=bool(value.get("parsed_full", False)),
             property_values=[property_value_from_json(v) for v in value.get("property_values", [])],
             components=[component_from_json(v) for v in value.get("components", [])],
+            effects=[effect_from_json(v) for v in value.get("effects", [])],
+            class_fields=class_fields_from_json(value.get("class_fields", {})),
             game_object_ref=ref_from_json(value.get("game_object_ref", {})),
             enum_entry=int(value.get("enum_entry", 0)),
             effects_count=int(value.get("effects_count", 0)),
@@ -927,40 +1156,204 @@ def parse_widget(tail: bytes, record_offset: int) -> Widget:
     return widget
 
 
-def _parse_full_record(r: Reader, widget: Widget) -> None:
-    if widget.class_name == "ContainerWidgetInstance":
-        expected_count, expected_mask = 31, bytes.fromhex("7ffffffe")
-    elif widget.class_name == "GroupInstance":
-        expected_count, expected_mask = 29, bytes.fromhex("7ffffff8")
-    else:  # pragma: no cover
-        raise PhoenixError(f"no full-record layout for {widget.class_name}")
-    if widget.bit_count != expected_count or widget.mask != expected_mask:
-        raise PhoenixError(
-            f"{widget.class_name} schema changed: count={widget.bit_count} mask={widget.mask.hex()}"
-        )
+FULL_RECORD_SHAPES = {
+    "ContainerWidgetInstance": (31, bytes.fromhex("7ffffffe")),
+    "GroupInstance": (29, bytes.fromhex("7ffffff8")),
+    "ImageWidgetInstance": (38, bytes.fromhex("7ffffffffc")),
+    "LabelWidgetInstance": (56, bytes.fromhex("7fffffffffffff")),
+}
 
+
+def _parse_common_tail(r: Reader, widget: Widget) -> None:
     count = r.u8()
     widget.property_values = [read_property_value(r) for _ in range(count)]
     widget.game_object_ref = read_ref(r)
     widget.enum_entry = r.u32()
-    widget.effects_count = r.u8()
-    if widget.effects_count:
-        raise PhoenixError("non-empty Effects array is not modeled")
+    count = r.u8()
+    widget.effects = [read_effect_instance(r) for _ in range(count)]
+    widget.effects_count = len(widget.effects)
     count = r.u8()
     widget.components = [read_component(r) for _ in range(count)]
     widget.name_crc = r.u32()
     widget.name, widget.name_flags = r.string()
     widget.z_index = r.u32()
     widget.is_static = bool(r.u8())
+
+
+def _read_image_tail(r: Reader) -> Dict[str, Any]:
+    image_ref = read_ref(r)
+    dynamic_image_id, dynamic_image_id_flags = r.string()
+    return {
+        "image_ref": image_ref,
+        "dynamic_image_id": dynamic_image_id,
+        "dynamic_image_id_flags": dynamic_image_id_flags,
+        "texture_filtering": r.u32(),
+        "texture_addressing_mode": r.u32(),
+        "uv_offset": r.floats(2),
+        "uv_scale": r.floats(2),
+        "uv_rotation": r.f32(),
+        "uv_apply_rotation_after_scale": bool(r.u8()),
+        "dynamic_image_sizing": r.u32(),
+        "fill_mode": r.u32(),
+    }
+
+
+def _read_label_tail(r: Reader) -> Dict[str, Any]:
+    text, text_flags = r.string()
+    displayed_text, displayed_text_flags = r.string()
+    html = bool(r.u8())
+    visuals_affect_line_height = bool(r.u8())
+    localization_id, localization_id_flags = r.string()
+    post_process_text = bool(r.u8())
+    loadable_asset_group_ref = read_ref(r)
+    allow_resize = bool(r.u8())
+    resize_anchor = r.u32()
+    text_style_ref = read_ref(r)
+    alignment_x = r.u32()
+    flip_when_rtl = bool(r.u8())
+    alignment_y = r.u32()
+    line_spacing = r.f32()
+    letter_spacing = r.f32()
+    relative_offset_y = r.f32()
+    absolute_offset_y = r.f32()
+    text_plane = r.floats(2)
+    horizontal_overflow = r.u32()
+    horizontal_sizing = r.u32()
+    vertical_overflow = r.u32()
+    vertical_sizing = r.u32()
+    max_char_count_per_line = r.f32()
+    max_line_count = r.f32()
+    displayed_offset = r.floats(3)
+    displayed_size = r.floats(2)
+    baseline_y = r.f32()
+    active_area_type = r.u32()
+    return {
+        "text": text,
+        "text_flags": text_flags,
+        "displayed_text": displayed_text,
+        "displayed_text_flags": displayed_text_flags,
+        "html": html,
+        "visuals_affect_line_height": visuals_affect_line_height,
+        "localization_id": localization_id,
+        "localization_id_flags": localization_id_flags,
+        "post_process_text": post_process_text,
+        "loadable_asset_group_ref": loadable_asset_group_ref,
+        "allow_resize": allow_resize,
+        "resize_anchor": resize_anchor,
+        "text_style_ref": text_style_ref,
+        "alignment_x": alignment_x,
+        "flip_when_rtl": flip_when_rtl,
+        "alignment_y": alignment_y,
+        "line_spacing": line_spacing,
+        "letter_spacing": letter_spacing,
+        "relative_offset_y": relative_offset_y,
+        "absolute_offset_y": absolute_offset_y,
+        "text_plane": text_plane,
+        "horizontal_overflow": horizontal_overflow,
+        "horizontal_sizing": horizontal_sizing,
+        "vertical_overflow": vertical_overflow,
+        "vertical_sizing": vertical_sizing,
+        "max_char_count_per_line": max_char_count_per_line,
+        "max_line_count": max_line_count,
+        "displayed_offset": displayed_offset,
+        "displayed_size": displayed_size,
+        "baseline_y": baseline_y,
+        "active_area_type": active_area_type,
+    }
+
+
+def _parse_full_record(r: Reader, widget: Widget) -> None:
+    expected = FULL_RECORD_SHAPES.get(widget.class_name)
+    if expected is None:  # pragma: no cover
+        raise PhoenixError(f"no full-record layout for {widget.class_name}")
+    expected_count, expected_mask = expected
+    if widget.bit_count != expected_count or widget.mask != expected_mask:
+        raise PhoenixError(
+            f"{widget.class_name} schema changed: count={widget.bit_count} mask={widget.mask.hex()}"
+        )
+
+    _parse_common_tail(r, widget)
     if widget.class_name == "ContainerWidgetInstance":
         widget.template_ref = read_ref(r)
         widget.widget_type_ref = read_ref(r)
         widget.current_gameobject_ref = read_ref(r)
         widget.current_enum_value = r.u32()
-    else:
+    elif widget.class_name == "GroupInstance":
         widget.group_template_ref = read_ref(r)
+    elif widget.class_name == "ImageWidgetInstance":
+        widget.class_fields = _read_image_tail(r)
+    elif widget.class_name == "LabelWidgetInstance":
+        widget.class_fields = _read_label_tail(r)
     widget.end_offset = r.pos
     widget.parsed_full = True
+
+
+def _write_common_tail(w: Writer, widget: Widget) -> None:
+    w.u8(len(widget.property_values))
+    for value in widget.property_values:
+        write_property_value(w, value)
+    write_ref(w, widget.game_object_ref)
+    w.u32(widget.enum_entry).u8(len(widget.effects))
+    for effect in widget.effects:
+        write_effect_instance(w, effect)
+    w.u8(len(widget.components))
+    for component in widget.components:
+        write_component(w, component)
+    w.u32(widget.name_crc)
+    w.string(widget.name, widget.name_flags)
+    w.u32(widget.z_index).u8(1 if widget.is_static else 0)
+
+
+def _write_image_tail(w: Writer, widget: Widget) -> None:
+    value = widget.class_fields
+    write_ref(w, value["image_ref"])
+    w.string(value["dynamic_image_id"], value["dynamic_image_id_flags"])
+    w.u32(value["texture_filtering"])
+    w.u32(value["texture_addressing_mode"])
+    w.floats(value["uv_offset"])
+    w.floats(value["uv_scale"])
+    w.f32(value["uv_rotation"])
+    w.u8(1 if value["uv_apply_rotation_after_scale"] else 0)
+    w.u32(value["dynamic_image_sizing"])
+    w.u32(value["fill_mode"])
+
+
+def _write_label_tail(w: Writer, widget: Widget) -> None:
+    value = widget.class_fields
+    w.string(value["text"], value["text_flags"])
+    w.string(value["displayed_text"], value["displayed_text_flags"])
+    w.u8(1 if value["html"] else 0)
+    w.u8(1 if value["visuals_affect_line_height"] else 0)
+    w.string(value["localization_id"], value["localization_id_flags"])
+    w.u8(1 if value["post_process_text"] else 0)
+    write_ref(w, value["loadable_asset_group_ref"])
+    w.u8(1 if value["allow_resize"] else 0)
+    w.u32(value["resize_anchor"])
+    write_ref(w, value["text_style_ref"])
+    w.u32(value["alignment_x"])
+    w.u8(1 if value["flip_when_rtl"] else 0)
+    w.u32(value["alignment_y"])
+    for key in (
+        "line_spacing",
+        "letter_spacing",
+        "relative_offset_y",
+        "absolute_offset_y",
+    ):
+        w.f32(value[key])
+    w.floats(value["text_plane"])
+    for key in (
+        "horizontal_overflow",
+        "horizontal_sizing",
+        "vertical_overflow",
+        "vertical_sizing",
+    ):
+        w.u32(value[key])
+    for key in ("max_char_count_per_line", "max_line_count"):
+        w.f32(value[key])
+    w.floats(value["displayed_offset"])
+    w.floats(value["displayed_size"])
+    w.f32(value["baseline_y"])
+    w.u32(value["active_area_type"])
 
 
 def encode_widget(widget: Widget) -> bytes:
@@ -983,29 +1376,25 @@ def encode_widget(widget: Widget) -> bytes:
     w.u8(1 if widget.visible else 0).u8(1 if widget.masked else 0)
     w.u32(widget.mask_mode).u8(1 if widget.activate_layer else 0)
 
-    if widget.parsed_full:
-        w.u8(len(widget.property_values))
-        for value in widget.property_values:
-            write_property_value(w, value)
-        write_ref(w, widget.game_object_ref)
-        w.u32(widget.enum_entry).u8(widget.effects_count)
-        w.u8(len(widget.components))
-        for component in widget.components:
-            write_component(w, component)
-        w.u32(widget.name_crc)
-        w.string(widget.name, widget.name_flags)
-        w.u32(widget.z_index).u8(1 if widget.is_static else 0)
-        if widget.class_name == "ContainerWidgetInstance":
-            write_ref(w, widget.template_ref)
-            write_ref(w, widget.widget_type_ref)
-            write_ref(w, widget.current_gameobject_ref)
-            w.u32(widget.current_enum_value)
-        else:
-            write_ref(w, widget.group_template_ref)
-        return w.bytes()
+    if not widget.parsed_full:
+        # Prefix-only classes: keep the rest of the record byte-for-byte.
+        raise PhoenixError(f"full encoding not implemented for {widget.class_name}")
 
-    # Prefix-only classes: keep the rest of the record byte-for-byte.
-    raise PhoenixError(f"full encoding not implemented for {widget.class_name}")
+    _write_common_tail(w, widget)
+    if widget.class_name == "ContainerWidgetInstance":
+        write_ref(w, widget.template_ref)
+        write_ref(w, widget.widget_type_ref)
+        write_ref(w, widget.current_gameobject_ref)
+        w.u32(widget.current_enum_value)
+    elif widget.class_name == "GroupInstance":
+        write_ref(w, widget.group_template_ref)
+    elif widget.class_name == "ImageWidgetInstance":
+        _write_image_tail(w, widget)
+    elif widget.class_name == "LabelWidgetInstance":
+        _write_label_tail(w, widget)
+    else:  # pragma: no cover
+        raise PhoenixError(f"no full-record encoder for {widget.class_name}")
+    return w.bytes()
 
 
 def patch_widget_prefix(tail: bytearray, widget: Widget) -> None:
@@ -1038,6 +1427,37 @@ def patch_widget_prefix(tail: bytearray, widget: Widget) -> None:
 
 
 @dataclass
+class RootObject:
+    object_id: str
+    class_name: str
+    record_offset: int
+    values_offset: int
+    bit_count: int
+    mask: bytes
+
+    def to_dict(self) -> Dict[str, Any]:
+        return {
+            "object_id": self.object_id,
+            "class": self.class_name,
+            "record_offset": self.record_offset,
+            "values_offset": self.values_offset,
+            "bit_count": self.bit_count,
+            "mask": self.mask.hex(),
+        }
+
+    @classmethod
+    def from_dict(cls, value: Dict[str, Any]) -> "RootObject":
+        return cls(
+            value["object_id"],
+            value["class"],
+            int(value["record_offset"]),
+            int(value["values_offset"]),
+            int(value["bit_count"]),
+            bytes.fromhex(value["mask"]),
+        )
+
+
+@dataclass
 class Asset:
     path: Optional[Path]
     version: int
@@ -1048,6 +1468,8 @@ class Asset:
     widgets: List[Widget] = field(default_factory=list)
     magic: bytes = b""
     root_type: str = ""
+    type_table: List[TypeTableEntry] = field(default_factory=list)
+    root_object: Optional[RootObject] = None
     skipped_widgets: List[Tuple[str, str, str]] = field(default_factory=list)
 
     @classmethod
@@ -1072,7 +1494,9 @@ class Asset:
         asset = cls(path, version, flags, json_bytes, source, tail)
         asset.magic = tail[:5]
         asset.root_type = MAGIC_TYPES.get(asset.magic, "")
+        asset.type_table = parse_type_table(tail)
         asset._find_widgets()
+        asset._find_root_object()
         return asset
 
     @classmethod
@@ -1114,6 +1538,39 @@ class Asset:
                 continue
             widget.name = widget.name or widget_obj.get("Name", "")
             self.widgets.append(widget)
+
+    def _find_root_object(self) -> None:
+        obj = self.source.get("Object", {})
+        class_name = obj.get("Class")
+        object_id = obj.get("ObjectID")
+        if not class_name or not object_id:
+            return
+        try:
+            guid_bytes = uuid.UUID(object_id).bytes_le
+        except ValueError:
+            return
+        class_bytes = struct.pack("<I", crc32_name(class_name))
+        search = 0
+        while True:
+            index = self.tail.find(guid_bytes, search)
+            if index < 0:
+                return
+            if self.tail[index + 16 : index + 20] == class_bytes:
+                r = Reader(self.tail, index)
+                guid = r.guid()
+                crc = r.u32()
+                bit_count = r.u8()
+                mask = r.take((bit_count + 7) // 8)
+                self.root_object = RootObject(
+                    str(uuid.UUID(bytes_le=guid)),
+                    class_name,
+                    index,
+                    r.pos,
+                    bit_count,
+                    mask,
+                )
+                return
+            search = index + 1
 
     # -- editing ---------------------------------------------------------
 
@@ -1182,6 +1639,8 @@ class Asset:
             "flags": self.flags,
             "magic": self.magic.decode("ascii", "replace"),
             "root_type": self.root_type,
+            "type_table": [entry.to_dict() for entry in self.type_table],
+            "root_object": self.root_object.to_dict() if self.root_object else None,
             "widgets": [widget.to_dict() for widget in self.widgets],
         }
         if include_source:
@@ -1215,6 +1674,14 @@ class Asset:
         )
         asset.magic = tail[:5]
         asset.root_type = MAGIC_TYPES.get(asset.magic, "")
+        asset.type_table = (
+            [TypeTableEntry.from_dict(item) for item in model["type_table"]]
+            if "type_table" in model
+            else parse_type_table(tail)
+        )
+        asset.root_object = (
+            RootObject.from_dict(model["root_object"]) if model.get("root_object") else None
+        )
         asset.widgets = [Widget.from_dict(item) for item in model.get("widgets", [])]
         return asset
 

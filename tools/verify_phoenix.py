@@ -3,13 +3,15 @@
 
 Checks, for every ``.pnxgamedata`` under the asset root:
 
-1. ``decode`` -> ``encode`` is byte-identical (widgets are re-serialized, not
-   copied, for Container/Group records).
-2. Decoded widget fields match the source JSON shipped in the SDPX payload.
-3. A one-field edit (AspectRatio) changes only that field's bytes and decodes
-   back to the new value.
+1. ``decode`` -> ``encode`` is byte-identical (all widget records are
+   re-serialized, not copied).
+2. Decoded widget fields match the source JSON shipped in the SDPX payload,
+   including Image UV/fill, Label text/layout, Effects, and array counts.
+3. A one-field edit (AspectRatio, Image UVScale, Label LineSpacing) changes
+   only that field's bytes and decodes back to the new value.
 4. ``to_dict`` -> ``from_dict`` -> ``encode`` is byte-identical (JSON model).
-5. The tool's enum tables match the shipped format descriptor.
+5. The tail type table resolves against the shipped format descriptor, and
+   the tool's enum tables match that descriptor.
 
 Exit code 0 only when every check passes, including no skipped widget records.
 """
@@ -19,6 +21,7 @@ from __future__ import annotations
 import argparse
 import json
 import sys
+import uuid
 from collections import Counter
 from pathlib import Path
 
@@ -27,10 +30,16 @@ from phoenix_graph import (
     ASPECT_RATIO,
     Asset,
     BLENDING_MODE,
+    IMAGE_DYNAMIC_IMAGE_SIZING,
+    IMAGE_FILL_MODE,
+    IMAGE_TEXTURE_ADDRESSING,
+    IMAGE_TEXTURE_FILTERING,
+    LABEL_RESIZE_ANCHOR,
     LAYOUT_METRICS,
     MASK_MODE,
     OFF_ASPECT,
     PhoenixError,
+    crc32_name,
 )
 
 TOLERANCE = 2e-4
@@ -41,11 +50,43 @@ ENUM_CHECKS = {
     "LayoutMetrics": LAYOUT_METRICS,
     "BlendingMode": BLENDING_MODE,
     "MaskMode": MASK_MODE,
+    "ImageWidgetInstance::InstanceTextureFiltering": IMAGE_TEXTURE_FILTERING,
+    "ImageWidgetInstance::TextureAddressingMode": IMAGE_TEXTURE_ADDRESSING,
+    "ImageWidgetInstance::DynamicImageSizing": IMAGE_DYNAMIC_IMAGE_SIZING,
+    "ImageWidgetInstance::FillMode": IMAGE_FILL_MODE,
+    "LabelWidgetInstance::ResizeAnchor": LABEL_RESIZE_ANCHOR,
 }
 
 
 def close(a, b) -> bool:
     return all(abs(float(x) - float(y)) <= TOLERANCE for x, y in zip(a, b))
+
+
+def load_descriptor(assets_root: Path):
+    for name in ("25.5.1.json", "25.5.0.json"):
+        path = assets_root / "phoenix" / "formatdescriptors" / name
+        if path.exists():
+            doc = json.JSONDecoder().raw_decode(path.read_text(encoding="utf-8"))[0]
+            return doc, path
+    return None, None
+
+
+def descriptor_class_names(doc) -> dict:
+    names = {}
+    for entry in doc.get("Object", {}).get("Classes", []):
+        obj = entry.get("Object", {})
+        name = obj.get("ClassName")
+        if name:
+            names[crc32_name(name)] = name
+    return names
+
+
+def check_type_table(asset: Asset, class_names: dict) -> list:
+    failures = []
+    for entry in asset.type_table:
+        if class_names and entry.class_crc not in class_names:
+            failures.append(f"type table: class CRC {entry.class_crc:#x} is not in the descriptor")
+    return failures
 
 
 def check_enum_tables(assets_root: Path) -> tuple:
@@ -63,13 +104,17 @@ def check_enum_tables(assets_root: Path) -> tuple:
         if not name:
             continue
         values = {}
-        prefix = name + "_"
+        prefixes = (name + "_", name.split("::")[-1] + "_")
         for value_entry in obj.get("Values", []):
             value_obj = value_entry.get("Object", {})
             enum_name = value_obj.get("EnumName")
             if enum_name is None:
                 continue
-            key = enum_name[len(prefix) :] if enum_name.startswith(prefix) else enum_name
+            key = enum_name
+            for prefix in prefixes:
+                if enum_name.startswith(prefix):
+                    key = enum_name[len(prefix) :]
+                    break
             values[key] = value_obj.get("Value")
         descriptor_enums[name] = values
 
@@ -86,6 +131,138 @@ def check_enum_tables(assets_root: Path) -> tuple:
         if extra:
             failures.append(f"{name}: tool has values not in descriptor {extra}")
     return failures, True
+
+
+def parse_floats(value: str) -> list:
+    return [float(item) for item in value.strip("()").split(",")]
+
+
+def guid_bytes(value) -> bytes | None:
+    return uuid.UUID(value).bytes_le if value else None
+
+
+def check_ref(failures: list, widget, key: str, ref, source_value) -> None:
+    present, _class_crc, guid = ref
+    expected = guid_bytes(source_value)
+    if expected is None:
+        if present:
+            failures.append(f"{widget.name}: {key} reference is set but source is empty")
+    elif not present or guid != expected:
+        failures.append(f"{widget.name}: {key} reference mismatch")
+
+
+def check_enum(failures: list, widget, key: str, table: dict, source_value) -> None:
+    expected = table[source_value.split("_")[-1]]
+    actual = widget.class_fields[key]
+    if expected != actual:
+        failures.append(f"{widget.name}: {key} {actual} != {expected}")
+
+
+def check_image_fields(widget, source: dict) -> list:
+    failures = []
+    value = widget.class_fields
+    if "Image" in source:
+        check_ref(failures, widget, "Image", value["image_ref"], source["Image"])
+    if "DynamicImageId" in source and source["DynamicImageId"] != value["dynamic_image_id"]:
+        failures.append(f"{widget.name}: DynamicImageId mismatch")
+    for source_key, field_key, table in (
+        ("TextureFiltering", "texture_filtering", IMAGE_TEXTURE_FILTERING),
+        ("TextureAddressingMode", "texture_addressing_mode", IMAGE_TEXTURE_ADDRESSING),
+        ("DynamicImageSizing", "dynamic_image_sizing", IMAGE_DYNAMIC_IMAGE_SIZING),
+        ("FillMode", "fill_mode", IMAGE_FILL_MODE),
+    ):
+        if source_key in source:
+            check_enum(failures, widget, field_key, table, source[source_key])
+    for key, source_key in (("uv_offset", "UVOffset"), ("uv_scale", "UVScale")):
+        if source_key in source and not close(value[key], parse_floats(source[source_key])):
+            failures.append(f"{widget.name}: {source_key} {value[key]} != {source[source_key]}")
+    if "UVRotation" in source and abs(value["uv_rotation"] - float(source["UVRotation"])) > TOLERANCE:
+        failures.append(f"{widget.name}: UVRotation mismatch")
+    if "UVApplyRotationAfterScale" in source and bool(source["UVApplyRotationAfterScale"]) != value["uv_apply_rotation_after_scale"]:
+        failures.append(f"{widget.name}: UVApplyRotationAfterScale mismatch")
+    return failures
+
+
+def check_label_fields(widget, source: dict) -> list:
+    failures = []
+    value = widget.class_fields
+    for key, source_key in (
+        ("text", "Text"),
+        ("displayed_text", "DisplayedText"),
+        ("localization_id", "LocalizationId"),
+    ):
+        if source_key in source and source[source_key] != value[key]:
+            failures.append(f"{widget.name}: {source_key} mismatch")
+    for key, source_key in (
+        ("html", "Html"),
+        ("visuals_affect_line_height", "VisualsAffectLineHeight"),
+        ("post_process_text", "PostProcessText"),
+        ("allow_resize", "AllowResize"),
+        ("flip_when_rtl", "FlipWhenRTL"),
+    ):
+        if source_key in source and bool(source[source_key]) != value[key]:
+            failures.append(f"{widget.name}: {source_key} mismatch")
+    if "ResizeAnchor" in source:
+        check_enum(failures, widget, "resize_anchor", LABEL_RESIZE_ANCHOR, source["ResizeAnchor"])
+    if "LoadableAssetGroup" in source:
+        check_ref(failures, widget, "LoadableAssetGroup", value["loadable_asset_group_ref"], source["LoadableAssetGroup"])
+    if "TextStyle" in source:
+        check_ref(failures, widget, "TextStyle", value["text_style_ref"], source["TextStyle"])
+    for key, source_key in (
+        ("alignment_x", "AlignmentX"),
+        ("alignment_y", "AlignmentY"),
+        ("horizontal_overflow", "HorizontalOverflow"),
+        ("horizontal_sizing", "HorizontalSizing"),
+        ("vertical_overflow", "VerticalOverflow"),
+        ("vertical_sizing", "VerticalSizing"),
+        ("active_area_type", "ActiveAreaType"),
+    ):
+        if source_key in source and int(source[source_key]) != value[key]:
+            failures.append(f"{widget.name}: {source_key} mismatch")
+    for key, source_key in (
+        ("line_spacing", "LineSpacing"),
+        ("letter_spacing", "LetterSpacing"),
+        ("relative_offset_y", "RelativeOffsetY"),
+        ("absolute_offset_y", "AbsoluteOffsetY"),
+        ("max_char_count_per_line", "MaxCharCountPerLine"),
+        ("max_line_count", "MaxLineCount"),
+        ("baseline_y", "BaselineY"),
+    ):
+        if source_key in source and abs(value[key] - float(source[source_key])) > TOLERANCE:
+            failures.append(f"{widget.name}: {source_key} mismatch")
+    for key, source_key in (
+        ("text_plane", "TextPlane"),
+        ("displayed_offset", "DisplayedOffset"),
+        ("displayed_size", "DisplayedSize"),
+    ):
+        if source_key in source and not close(value[key], parse_floats(source[source_key])):
+            failures.append(f"{widget.name}: {source_key} mismatch")
+    return failures
+
+
+def check_effects_and_arrays(widget, source: dict) -> list:
+    failures = []
+    for key, parsed in (
+        ("PropertyValues", widget.property_values),
+        ("Components", widget.components),
+        ("Effects", widget.effects),
+    ):
+        if key in source and len(source[key]) != len(parsed):
+            failures.append(f"{widget.name}: {key} count {len(parsed)} != {len(source[key])}")
+    for index, (source_effect, effect) in enumerate(zip(source.get("Effects", []), widget.effects)):
+        value = source_effect.get("Object", {})
+        if "UniqueId" in value and int(value["UniqueId"]) != effect["unique_id"]:
+            failures.append(f"{widget.name}: Effects[{index}] UniqueId mismatch")
+        if "EffectTemplate" in value:
+            _present, _crc, guid = effect["template_ref"]
+            if guid != guid_bytes(value["EffectTemplate"]):
+                failures.append(f"{widget.name}: Effects[{index}] EffectTemplate mismatch")
+        if "Images" in value:
+            expected = [guid_bytes(item) for item in value["Images"] or []]
+            actual = [image[2] for image in effect["images"]]
+            if actual != expected:
+                failures.append(f"{widget.name}: Effects[{index}] Images mismatch")
+    return failures
 
 
 def check_fields(asset: Asset) -> list:
@@ -128,6 +305,11 @@ def check_fields(asset: Asset) -> list:
             failures.append(f"{widget.name}: AlphaTint {widget.alpha_tint} != {source['AlphaTint']}")
         if "Visible" in source and bool(source["Visible"]) != widget.visible:
             failures.append(f"{widget.name}: Visible mismatch")
+        failures.extend(check_effects_and_arrays(widget, source))
+        if widget.class_name == "ImageWidgetInstance":
+            failures.extend(check_image_fields(widget, source))
+        elif widget.class_name == "LabelWidgetInstance":
+            failures.extend(check_label_fields(widget, source))
     return failures
 
 
@@ -159,6 +341,52 @@ def check_edit(asset: Asset, original: bytes) -> list:
     return failures
 
 
+def check_class_edit(asset: Asset, original: bytes) -> list:
+    failures = []
+    widget = next((item for item in asset.widgets if item.class_fields), None)
+    if widget is None:
+        return failures
+    if widget.class_name == "ImageWidgetInstance":
+        key = "uv_scale"
+        old = list(widget.class_fields[key])
+        new = [value + 1.0 for value in old]
+    elif widget.class_name == "LabelWidgetInstance":
+        key = "line_spacing"
+        old = widget.class_fields[key]
+        new = old + 1.0
+    else:
+        return failures
+
+    widget.class_fields[key] = new
+    try:
+        edited = asset.encode()
+    finally:
+        widget.class_fields[key] = old
+
+    base = 20 + len(asset.json_bytes)
+    start = base + widget.record_offset
+    end = base + widget.end_offset
+    changed = [index for index, (a, b) in enumerate(zip(original, edited)) if a != b]
+    if not changed:
+        failures.append(f"{widget.name}: {key} edit changed no bytes")
+    outside = [index for index in changed if not (start <= index < end)]
+    if outside:
+        failures.append(f"{widget.name}: {key} edit changed bytes outside the widget record: {outside[:8]}")
+    try:
+        reloaded = Asset.from_bytes(edited)
+        got = next((item for item in reloaded.widgets if item.object_id == widget.object_id), None)
+        if got is None:
+            failures.append(f"{widget.name}: {key} edit did not reload")
+        elif isinstance(new, list):
+            if not close(got.class_fields[key], new):
+                failures.append(f"{widget.name}: {key} edit did not decode back")
+        elif abs(got.class_fields[key] - new) > TOLERANCE:
+            failures.append(f"{widget.name}: {key} edit did not decode back")
+    except PhoenixError as error:
+        failures.append(f"{widget.name}: {key} edit failed to reload: {error}")
+    return failures
+
+
 def main(argv=None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument(
@@ -180,6 +408,8 @@ def main(argv=None) -> int:
 
     stats = Counter()
     failures = []
+    descriptor, descriptor_path = load_descriptor(root)
+    class_names = descriptor_class_names(descriptor) if descriptor else {}
     enum_failures, enum_checked = check_enum_tables(root)
     if enum_checked:
         stats["enum_check"] = 1
@@ -194,7 +424,12 @@ def main(argv=None) -> int:
             failures.append((str(path), f"load: {error}"))
             continue
         stats["assets"] += 1
+        stats["opaque" if asset.flags == 0 else "json"] += 1
+        stats["type_entries"] += len(asset.type_table)
+        stats["root_objects"] += 1 if asset.root_object else 0
         stats[f"root:{asset.root_type or asset.magic.hex()}"] += 1
+        for message in check_type_table(asset, class_names):
+            failures.append((str(path), message))
         for object_id, class_name, error in asset.skipped_widgets:
             stats["skipped_widgets"] += 1
             failures.append((str(path), f"skipped {class_name} {object_id}: {error}"))
@@ -205,6 +440,9 @@ def main(argv=None) -> int:
             stats[f"class:{widget.class_name}"] += 1
             if widget.parsed_full:
                 stats["widgets_full"] += 1
+                stats[f"full:{widget.class_name}"] += 1
+            else:
+                stats[f"prefix:{widget.class_name}"] += 1
         try:
             encoded = asset.encode()
         except Exception as error:  # noqa: BLE001
@@ -216,6 +454,8 @@ def main(argv=None) -> int:
         for message in check_fields(asset):
             failures.append((str(path), message))
         for message in check_edit(asset, original):
+            failures.append((str(path), message))
+        for message in check_class_edit(asset, original):
             failures.append((str(path), message))
         if not args.skip_model and (asset.widgets or stats["assets"] <= 200):
             try:
@@ -231,15 +471,22 @@ def main(argv=None) -> int:
             print(f"  checked {index}/{len(paths)}", file=sys.stderr)
 
     print("Phoenix corpus verification")
-    print(f"  assets: {stats['assets']}")
+    print(f"  assets: {stats['assets']} ({stats['json']} JSON, {stats['opaque']} opaque)")
+    print(f"  type-table entries: {stats['type_entries']}")
+    print(f"  root objects: {stats['root_objects']}")
     print(f"  widgets: {stats['widgets']} ({stats['widgets_full']} full-record)")
     print(f"  JSON model roundtrips: {stats['model_roundtrips']}")
     print(f"  skipped widgets: {stats['skipped_widgets']}")
     print(f"  enum tables: {'checked against format descriptor' if stats['enum_check'] else 'NOT CHECKED'}")
+    print(f"  format descriptor: {descriptor_path.name if descriptor_path else 'NOT FOUND'}")
     for key in sorted(k for k in stats if k.startswith("root:")):
         print(f"  {key[5:]}: {stats[key]}")
     for key in sorted(k for k in stats if k.startswith("class:")):
         print(f"  {key[6:]}: {stats[key]}")
+    for key in sorted(k for k in stats if k.startswith("full:")):
+        print(f"  full {key[5:]}: {stats[key]}")
+    for key in sorted(k for k in stats if k.startswith("prefix:")):
+        print(f"  prefix {key[7:]}: {stats[key]}")
     if failures:
         print(f"\n{len(failures)} FAILURES", file=sys.stderr)
         for path, message in failures[:40]:
