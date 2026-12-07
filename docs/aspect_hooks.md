@@ -12,10 +12,13 @@ leaves the game unpatched.
 
 | site | pattern | current RVA |
 |---|---|---|
-| projection | `c5 fa 10 0d ? ? ? ? c5 f2 5e d0 c5 ea 59 9e 04 01 00 00` | `0x1bbf153` |
-| scale | `c5 fa 59 ee c5 52 5e 8e 04 01 00 00` | `0x1bbf7d0` |
-| border (je at +4) | `83 79 0c 00 74 4b 48 83 c1 0c e8 ? ? ? ? c5 fa 7e 46 20` | `0x45574eb` |
-| game camera (at +16) | `c5 fa 10 8e bc 00 00 00 c5 fa 10 96 c0 00 00 00 c5 fa 11 7c 24 20 48 89 d9 c5 f8 28 de e8` | `0xbdf382` |
+| projection | `c5 fa 10 0d ? ? ? ? c5 f2 5e d0 c5 ea 59 9e 04 01 00 00` | `0x1bd7fd3` |
+| scale | `c5 fa 59 ee c5 52 5e 8e 04 01 00 00` | `0x1bd8650` |
+| border (je at +4) | `83 79 0c 00 74 4b 48 83 c1 0c e8 ? ? ? ? c5 fa 7e 46 20` | `0x45710ab` |
+| game camera (at +16) | `c5 fa 10 8e bc 00 00 00 c5 fa 10 96 c0 00 00 00 c5 fa 11 7c 24 20 48 89 d9 c5 f8 28 de e8` | `0xbdf332` |
+
+These RVAs are from the 454,618,616-byte build; they move with the exe. The
+mod matches the patterns, not the RVAs.
 
 `?` is one wildcard byte in `hooking.patterns`.
 

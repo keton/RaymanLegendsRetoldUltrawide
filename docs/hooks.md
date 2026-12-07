@@ -53,13 +53,13 @@ page and before the loader/parser consumes the page.
 
 | item | value |
 |---|---|
-| exe | `RaymanLegendsRetold_steam.exe` (Steam build, 446,763,512 B) |
+| exe | `RaymanLegendsRetold_steam.exe` (454,618,616 B; previous build 446,763,512 B) |
 | base | `GetModuleHandleW(0)` captured in `DllMain` |
 | hook site | found by signature scan; no fixed RVA |
 | signature | `41 57 41 56 41 54 56 57 55 53 48 83 ec 40 44 89 cd 4d 89 c7 89 d3 49 89 ce` (25 bytes at the entry) |
-| current build RVA | `0x31d380`, logged as `hook: zstd ok rva=31d380` |
-| direct callers seen | `+0x46c8e4` (bulk), `+0x2b26a0` |
-| decompression worker | `+0x46c750` |
+| current build RVA | `0x31d2c0`, logged as `hook: zstd ok rva=31d2c0` (previous build `0x31d380`) |
+| direct callers seen | `+0x46c824` (bulk), `+0x2b2700` (previous build `+0x46c8e4`, `+0x2b26a0`) |
+| decompression worker | `+0x46c750` (previous build; all RVAs move with the exe) |
 
 The wrapper is called with:
 
@@ -77,19 +77,21 @@ returned value as the decompressed length, so dumps and rule scans never read
 the unwritten tail. The debug build logs `zstd: result=... capacity=...` for
 the first page to confirm that.
 
-### Codec routing in `+0x46c750`
+### Codec routing in the decompression worker
 
-The worker selects a decompressor from the codec byte:
+Worker RVAs here are from the previous build and move with the exe; the zstd
+wrapper row is the current build. The mod locates its hook by signature, not by
+any of these RVAs. The worker selects a decompressor from the codec byte:
 
 | codec | path |
 |---|---|
 | `1` | async/gpu attempt via vtable `[global 0x1486e0880]+0x18`; CPU fallback `0x1402fe960` |
-| `0x13` (19) | direct CPU zstd wrapper at `0x31d380` in the current build — the SDPX/PHXS pages |
+| `0x13` (19) | direct CPU zstd wrapper at `0x31d2c0` in the current build — the SDPX/PHXS pages |
 | `0x14` (20) | `0x31d4b0` |
 | `3` | `0x31d520` |
 
 The HUD pages observed so far are codec `0x13` and arrive through
-`+0x46c8e4`. The async codec-`1` path is not the one being patched; do not
+`+0x46c824`. The async codec-`1` path is not the one being patched; do not
 assume the renderer uses it for these pages.
 
 ### Install mechanics

@@ -515,6 +515,9 @@ unsigned int apply_rules(unsigned char* page, unsigned int len) {
             unsigned char* hit = find_bytes(cursor, remaining, rule->find, rule->size);
             if (!hit) break;
             if (!hits) first_offset = (unsigned int)(hit - page);
+            // First replacement on the page: hash it while still unmodified,
+            // so the logged page= always names the page the loader delivered.
+            if (!have_hash) { page_hash = fnv1a64(page, len); have_hash = 1; }
             memcpy(hit, rule->replace, rule->size);
             hits++;
             cursor = hit + rule->size;
@@ -522,7 +525,6 @@ unsigned int apply_rules(unsigned char* page, unsigned int len) {
         }
         if (!hits) continue;
         hits_total += hits;
-        if (!have_hash) { page_hash = fnv1a64(page, len); have_hash = 1; }
 #if PROFILE_BUILD
         __atomic_add_fetch(&g_profile.rule_hits[i], hits, __ATOMIC_RELAXED);
 #endif

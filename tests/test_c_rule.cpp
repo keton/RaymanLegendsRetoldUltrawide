@@ -124,5 +124,26 @@ int main(void) {
     g_rules[0].page_len = 11; g_rules[0].page_off = 3;
     if (!apply_case("xxx01234yyy", "xxxaaaaayyy", "01234")) return 17;
 
+    // The match log's page= hash must name the page before any replacement.
+    log_open_next_to_module((HMODULE)GetModuleHandleW(0));
+    reset_rules();
+    add_rule("01234", "aaaaa", "hash");
+    g_rules[0].page_len = 10; g_rules[0].page_off = 0;
+    unsigned char hash_page[10];
+    memcpy(hash_page, "0123456789", 10);
+    unsigned long long expected_hash = fnv1a64(hash_page, 10);
+    if (apply_rules(hash_page, 10) != 1) return 18;
+    char expected[32]; char* out = expected;
+    out = append_str(out, "page="); out = append_hex(out, expected_hash); *out = 0;
+    HANDLE log = CreateFileW(L"dinput8_log.txt", GENERIC_READ,
+                             FILE_SHARE_READ | FILE_SHARE_WRITE, 0,
+                             OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, 0);
+    if (!log || log == INVALID_HANDLE_VALUE) return 19;
+    char log_text[4096]; DWORD log_len = 0;
+    ReadFile(log, log_text, sizeof(log_text) - 1, &log_len, 0);
+    CloseHandle(log);
+    log_text[log_len] = 0;
+    if (!strstr(log_text, expected)) return 20;
+
     return 0;
 }

@@ -1,8 +1,9 @@
 # File formats
 
-Observed on the supported Rayman Legends Retold Steam build (446,763,512-byte
-exe, Snowdrop data version 25.5.0/25.5.1, SDF toc version 43). Play tested on
-Steam build 26720422 in Linux/Proton.
+Observed on Rayman Legends Retold: the 446,763,512-byte Steam build 26720422
+(Snowdrop data version 25.5.0/25.5.1, SDF toc version 43) and the
+454,618,616-byte update, which moved exe RVAs but decompressed the onboarding
+pages identically. Play tested on both in Linux/Proton.
 
 ## Archive: `sdf.sdftoc` + `sdf-A-*.sdfdata`
 
@@ -20,9 +21,12 @@ Steam build 26720422 in Linux/Proton.
 | 1814 | 47137464 | 6586 | 65536 |
 | 1815 | 47144050 | 8467 | 62319 |
 
-The decompressed bytes are identical to the live dumps. The engine's CPU
-zstd wrapper is located by signature at load time (see `hooks.md`); in the
-current build it is at exe `+0x31d380`.
+File offsets and compressed sizes are package-specific and can change between
+builds; the decompressed page lengths and rule anchors are what the mod uses.
+The decompressed bytes are identical to the live dumps. The engine's CPU zstd
+wrapper is located by signature at load time (see `hooks.md`); in the
+454,618,616-byte build it is at exe `+0x31d2c0` (`+0x31d380` in the previous
+build).
 
 ## SDPX container
 
