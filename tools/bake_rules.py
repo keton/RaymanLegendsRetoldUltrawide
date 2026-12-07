@@ -11,6 +11,9 @@ import sys
 
 from rule_format import RuleFormatError, parse_rule
 
+# Keep in sync with MAX_RULES in src/zstd_hook.h.
+MAX_RULES = 128
+
 
 def main():
     if len(sys.argv) != 3:
@@ -19,6 +22,8 @@ def main():
     paths = sorted(glob.glob(os.path.join(src, "*.rule")))
     if not paths:
         raise SystemExit(f"no .rule files in {src}")
+    if len(paths) > MAX_RULES:
+        raise SystemExit(f"{len(paths)} rules in {src}; the DLL loads at most {MAX_RULES}")
     rules = []
     for path in paths:
         try:
