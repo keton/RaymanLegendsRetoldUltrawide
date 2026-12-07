@@ -2,7 +2,8 @@
 """Test text .rule files against a dumped decompressed page.
 
 Each rule must match exactly once in the buffer left by the previous rule, and
-a rule's page= gate must agree with the dump.
+a rule's page= gate must agree with the dump. Rules gated to a different page
+length are skipped; a same-length gate mismatch still fails.
 Usage: test_rule.py --page dumps/json/page_62319_<hash> [--rules-dir patches]
 """
 import argparse
@@ -102,9 +103,16 @@ def main() -> int:
         return 2
 
     gate_errors = {}
+    other_pages = set()
     for path, find, _repl, page_len, page_off in rules:
         error = gate_error(page, find, page_len, page_off)
-        if error:
+        if not error:
+            continue
+        # A different page length means the rule targets another page; the DLL
+        # skips it. A same-length mismatch is a stale gate and must fail.
+        if page_len and len(page) != page_len:
+            other_pages.add(path)
+        else:
             gate_errors[path] = error
 
     patched, results = apply_rules(page, rules)
@@ -117,6 +125,9 @@ def main() -> int:
         )
         if result.page_len:
             print(f"  gate={result.page_len},{result.page_off}")
+        if result.path in other_pages:
+            print("  SKIP: rule targets a different page")
+            continue
         if result.path in gate_errors:
             print(f"  GATE MISMATCH: {gate_errors[result.path]}")
             failures += 1

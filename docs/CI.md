@@ -71,8 +71,10 @@ CMake 3.28+ with the `linux-mingw` preset:
   compiled with `-fno-exceptions`; see `external/safetyhook/README.md`.
 - The C tests (`c_rule`, `safetyhook`) run under Wine
   (`CROSSCOMPILING_EMULATOR` on the test targets). The Python tests
-  (`rule_synthetic`, `phoenix_synthetic`, `zstd_signature`, `aspect_signature`)
-  import shared code from `tests/`. `build.sh` is only a preset wrapper.
+  (`rule_synthetic`, `phoenix_synthetic`, `group_widgets`, `rule_golden`,
+  `rules_semantic`, `zstd_signature`, `aspect_signature`) import shared code
+  from `tests/`. `group_widgets`, `rule_golden`, and `rules_semantic` skip when
+  the extracted asset tree is absent. `build.sh` is only a preset wrapper.
 
 ## Signature tests
 
@@ -112,19 +114,37 @@ no-match rule, the page-fit check used to reject an anchor that crosses a
 64 KiB page boundary, and the golden runner against an authored asset tree.
 It needs no game data.
 
-The real-page golden test is local-only. Point it at the extracted asset tree:
+The real-page golden test is local-only and covers every rule. Each
+`patches/<name>.rule` has exactly one `tests/data/golden/<name>.json` naming
+the asset, the 0-based 64 KiB chunk, the page SHA-256, the expected hit and
+offset, and the page SHA-256 after all rules for that page are applied. The
+runner fails if a rule has no metadata, if metadata has no rule, or if a rule
+does not match its page.
+
+Generate or refresh the metadata from the extracted tree after adding a rule
+or after a game update:
 ```
+python3 tools/generate_golden_metadata.py --assets ./game_assets
 python3 tests/test_rules_golden.py --assets ./game_assets
 ```
 
-The manifest names the asset and a 0-based 64 KiB chunk; the test slices that
-page, checks its SHA-256, each rule's hit count and offset, and the final
-patched SHA-256 against `tests/data/onboarding_page_golden.json`. A live dump
-still works with `--page` or `RAYMAN_DUMP_PAGE`. A game update that changes the
-page fails with `unsupported page`; review the change and refresh the manifest.
-Without a page or an assets tree it prints `SKIP` and exits 0, so public CI
-never needs game data. The manifest contains only hashes and offsets, no page
-bytes.
+A changed page fails with `unsupported page`; regenerate the metadata and
+review the new hashes/offsets. The metadata contains only hashes and offsets,
+no page bytes. Without an extracted tree the test prints `SKIP` and exits 0,
+so public CI never needs game data. CTest registers it as `rule_golden`; it
+runs locally when `./game_assets` exists and skips otherwise.
+
+The matching golden test proves a rule still hits its page, not that it changes
+the intended field. `tests/test_rules_semantic.py` reads each rule's widget and
+`aspect_ratio: old -> new` header, applies the rule to the full asset, reloads
+it, and requires the named widget to change exactly that way. It currently
+understands `aspect_ratio` only; a rule for another field must extend it (see
+`rule_workflow.md` section 7). It is registered as `rules_semantic` and skips
+without the extracted tree:
+
+```
+python3 tests/test_rules_semantic.py --assets ./game_assets
+```
 
 The hook signature checks are local-only for the same reason. CTest runs
 `tests/test_signature.py` as `zstd_signature` and `aspect_signature`; it reads
@@ -147,6 +167,10 @@ The workflow needs `contents: write` for the release job; it uses the default
 
 ## Current rule choice
 
-The onboarding prompt rules change `AspectRatio` from `Width` to `Height` and
-leave `Scale` at 1.0. The earlier static 0.5 scale workaround is no longer
-installed. See `rule_workflow.md`.
+Two enum changes cover two symptoms:
+
+- the onboarding prompt rules change `AspectRatio` from `Width` to `Height`;
+- the HUD, lums, shop, and end-level prompt rules change `None` to `Smallest`.
+
+All rules leave `Scale` at 1.0; the earlier static 0.5 scale workaround is no
+longer installed. See `patches/README.md` and `rule_workflow.md`.

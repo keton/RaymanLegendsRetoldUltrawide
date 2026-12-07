@@ -1,0 +1,12 @@
+{
+  "rule": "level_end_prompts_aspect",
+  "asset": "steambot/baked/phoenix/assets/49ec6eac-9a8a-4eca-ae0a-7c843c9a2b77.pnxgamedata",
+  "chunk": 2,
+  "page": {
+    "size": 7987,
+    "sha256": "b9b4c60c4c3f759bb7edd8a2fa69bd7b5daba2d1157ebaede2bb4a14bb9c440a"
+  },
+  "hits": 1,
+  "offset": 1331,
+  "patched_sha256": "1b06962d418bd112b5f135db2553d777116824f4ac2fec2a4083587f934cc737"
+}

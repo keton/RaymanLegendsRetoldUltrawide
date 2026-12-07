@@ -28,18 +28,24 @@ from phoenix import (
 # --------------------------------------------------------------------------
 
 
+def _print_widget_line(widget, prefix: str = "") -> None:
+    print(
+        f"  {prefix}{widget.name or widget.object_id} [{widget.class_name}] "
+        f"scale={widget.scale} anchor={enum_name(ANCHOR_POINT, widget.anchor_point)} "
+        f"xrep={enum_name(LAYOUT_METRICS, widget.x_repositioning)} "
+        f"yrep={enum_name(LAYOUT_METRICS, widget.y_repositioning)} "
+        f"wres={enum_name(LAYOUT_METRICS, widget.width_resizing)} "
+        f"hres={enum_name(LAYOUT_METRICS, widget.height_resizing)} "
+        f"aspect={enum_name(ASPECT_RATIO, widget.aspect_ratio)}"
+    )
+
+
 def _print_widgets(asset: Asset) -> None:
     print(f"{asset.path} ({asset.root_type})")
     for widget in asset.widgets:
-        print(
-            f"  {widget.name or widget.object_id} [{widget.class_name}] "
-            f"scale={widget.scale} anchor={enum_name(ANCHOR_POINT, widget.anchor_point)} "
-            f"xrep={enum_name(LAYOUT_METRICS, widget.x_repositioning)} "
-            f"yrep={enum_name(LAYOUT_METRICS, widget.y_repositioning)} "
-            f"wres={enum_name(LAYOUT_METRICS, widget.width_resizing)} "
-            f"hres={enum_name(LAYOUT_METRICS, widget.height_resizing)} "
-            f"aspect={enum_name(ASPECT_RATIO, widget.aspect_ratio)}"
-        )
+        _print_widget_line(widget)
+    for widget in asset.group_widgets:
+        _print_widget_line(widget, "[group] ")
 
 
 def _add_layout_edits(parser: argparse.ArgumentParser) -> None:

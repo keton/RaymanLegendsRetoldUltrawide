@@ -1,14 +1,17 @@
 #!/usr/bin/env python3
 """Synthetic decode/encode test for the phoenix library. No game data required.
 
-Builds two small SDPX assets in memory:
+Builds three small SDPX assets in memory:
 
 - a scene with one Image and one Label widget record, a root header, and a
   two-entry type table;
+- a scene with a root Image plus one Label in a GroupTemplate and another in a
+  nested GroupTemplate;
 - an EnumAsset root with one EnumEntry and one ConversionRule.
 
-Then checks decode -> encode identity, a one-field edit, and the JSON model
-round-trip, matching what verify_phoenix.py does against the retail corpus.
+Then checks decode -> encode identity, a one-field edit, group-widget prefix
+edits, and the JSON model round-trip, matching what verify_phoenix.py does
+against the retail corpus.
 Run by build.sh/CI.
 """
 import base64
@@ -36,6 +39,7 @@ from phoenix import (  # noqa: E402
     write_enum_asset_body,
 )
 from phoenix.rule import make_rule  # noqa: E402
+from phoenix.schema import OFF_ASPECT  # noqa: E402
 
 HEADER = b"PHXSC" + bytes.fromhex("1905010901cef4b1baf01c")
 TYPE_ID = b"\x22" * 16
@@ -203,6 +207,62 @@ def build_scene(pad=0):
     return sdpx(source, tail)
 
 
+def build_group_scene():
+    image_id, group_label_id, nested_label_id, scene_id, group_id, nested_group_id = (
+        str(uuid.uuid4()) for _ in range(6)
+    )
+    image = make_widget("ImageWidgetInstance", image_id, "Image")
+    group_label = make_widget("LabelWidgetInstance", group_label_id, "GroupLabel")
+    nested_label = make_widget("LabelWidgetInstance", nested_label_id, "NestedLabel")
+    tail = (
+        HEADER
+        + bytes([2])
+        + type_entry("ImageWidgetInstance", 1)
+        + type_entry("LabelWidgetInstance", 2)
+        + encode_widget(image)
+        + encode_widget(group_label)
+        + encode_widget(nested_label)
+        + root_record(scene_id, "SceneTemplate", b"\x02\x40")
+    )
+    source = {
+        "Object": {
+            "Class": "SceneTemplate",
+            "ObjectID": scene_id,
+            "WidgetInstances": [
+                {"Object": {"Class": "ImageWidgetInstance", "ObjectID": image_id}},
+            ],
+            "Groups": [
+                {
+                    "Object": {
+                        "Class": "GroupTemplate",
+                        "ObjectID": group_id,
+                        "WidgetInstances": [
+                            {"Object": {"Class": "LabelWidgetInstance", "ObjectID": group_label_id}}
+                        ],
+                        "Groups": [
+                            {
+                                "Object": {
+                                    "Class": "GroupTemplate",
+                                    "ObjectID": nested_group_id,
+                                    "WidgetInstances": [
+                                        {
+                                            "Object": {
+                                                "Class": "LabelWidgetInstance",
+                                                "ObjectID": nested_label_id,
+                                            }
+                                        }
+                                    ],
+                                }
+                            }
+                        ],
+                    }
+                }
+            ],
+        }
+    }
+    return sdpx(source, tail)
+
+
 def build_enum():
     enum_id = str(uuid.uuid4())
     mask = b"\x70"
@@ -282,6 +342,38 @@ def check_scene():
     check(rebuilt == data, "scene: JSON model round-trip mismatch")
 
 
+def check_group():
+    data, json_bytes = build_group_scene()
+    asset = Asset.from_bytes(data)
+    base = 20 + len(json_bytes)
+    names = {widget.name for widget in asset.group_widgets}
+    check(names == {"GroupLabel", "NestedLabel"}, f"group: found {sorted(names)}")
+    check(len(asset.widgets) == 1, "group: root widget count")
+    check(asset.encode() == data, "group: decode -> encode mismatch")
+
+    widget = asset.widget("GroupLabel")
+    check(widget.class_name == "LabelWidgetInstance", "group: lookup class")
+    aspect_abs = base + widget.values_offset + OFF_ASPECT
+    asset.patch("GroupLabel", aspect_ratio=1)
+    try:
+        edited = asset.encode()
+    finally:
+        asset.patch("GroupLabel", aspect_ratio=2)
+    changed = [index for index, (a, b) in enumerate(zip(data, edited)) if a != b]
+    check(changed == [aspect_abs], f"group: edit changed {len(changed)} byte(s)")
+    reloaded = Asset.from_bytes(edited)
+    check(reloaded.widget("GroupLabel").aspect_ratio == 1, "group: edit did not decode back")
+    check(
+        reloaded.widget("GroupLabel").class_fields["text"] == "Prompt",
+        "group: class-specific tail changed",
+    )
+    check(reloaded.widget("NestedLabel").aspect_ratio == 2, "group: nested widget changed")
+
+    model = asset.to_dict(include_source=False, include_raw=True)
+    rebuilt = Asset.from_dict(json.loads(json.dumps(model))).encode()
+    check(rebuilt == data, "group: JSON model round-trip mismatch")
+
+
 def check_enum():
     data, json_bytes = build_enum()
     asset = Asset.from_bytes(data)
@@ -348,6 +440,7 @@ def check_rule_gate(pad=0):
 
 def main():
     check_scene()
+    check_group()
     check_enum()
     check_rule_gate()
     check_rule_gate(70000)

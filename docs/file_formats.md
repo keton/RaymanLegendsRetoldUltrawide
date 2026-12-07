@@ -169,7 +169,8 @@ remains useful for inspecting or recreating it.
 5. To reproduce the older form, build the 40-byte `find` and the same with the
    new Scale; base64 both.
 6. Verify the snippet is unique in the page and test with
-   `tests/test_rule.py --page <dump> --rules-dir patches --apply`.
+   `tests/test_rule.py --page <dump> --rules-dir patches --apply`. Rules gated
+   to another page length are skipped.
 
 ## Asset extraction
 
@@ -180,8 +181,11 @@ Legends Retold fork of Galanthus:
 `./game_assets` is a local symlink to an extraction; it is not part of this
 repository and is absent in CI. Use that fork to unpack a matching game install
 again after a game update. Then run `tools/verify_phoenix.py` (defaults to
-`./game_assets`) and `tests/test_rules_golden.py --assets ./game_assets` against
-the new tree, and regenerate rules from the new assets if a page hash changed.
+`./game_assets`) against the new tree, regenerate rules from the new assets if
+a page hash changed, and refresh the golden metadata with
+`tools/generate_golden_metadata.py`. Finally run
+`tests/test_rules_golden.py --assets ./game_assets`; it must report every rule
+as a match.
 
 ## External tooling / format family
 

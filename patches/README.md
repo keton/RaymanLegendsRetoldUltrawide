@@ -8,11 +8,30 @@ The asset format, field offsets, and enum values are in
 `../docs/phoenix_format.md`. For finding a target and generating a tested rule,
 start with `../docs/rule_workflow.md`.
 
-## Current onboarding rules
+## Current rules
 
-The three installed rules change the baked `AspectRatio` enum from `Width` to
-`Height` and leave `Scale` at 1.0. All three target the onboarding asset's
-second decompressed page: `page=62319` at offsets 57294, 57572, and 57841.
+Two different symptoms need two different enum changes:
+
+- **Too big, correct shape.** The onboarding prompt widgets use
+  `AspectRatio_Width`, so their size follows the screen width (about 2x too
+  large at 32:9). They change `Width` to `Height`.
+- **Correct size, stretched shape.** HUD widgets and prompt groups with
+  `AspectRatio_None` are scaled independently on X and Y, so glyphs and button
+  icons stretch at wide aspects. They change `None` to `Smallest`, which uses
+  the smaller axis (height at 16:9 and wider) and leaves the height unchanged.
+
+The lums wallet, shop prompt, end-level score numbers, and end-level prompt
+list are in this second group. The end-level prompt list lives in a
+`GroupTemplate`, not in the root widget array; `phoenix_graph.py list` prints
+such widgets with a `[group]` prefix and `rule`/`patch` accept them.
+
+The onboarding rules target the onboarding asset's second decompressed page:
+`page=62319` at offsets 57294, 57572, and 57841.
+
+Every shipped rule also has `tests/data/golden/<name>.json`. That metadata
+names the real asset page and the expected hit/offset and page hash. Generate
+it with `tools/generate_golden_metadata.py`; do not write it by hand. The
+golden test fails if a rule lacks metadata or a rule does not match its page.
 
 ## Format
 
@@ -54,5 +73,6 @@ python3 tests/test_rule.py --page <dump> --rules-dir patches --apply
 ```
 
 `test_rule.py` applies rules in order to the current buffer and exits nonzero
-unless each rule matches exactly once. Overlapping rules therefore fail instead
-of being silently skipped.
+unless each rule for that page matches exactly once. Rules gated to a different
+page length are skipped, so the full `patches/` directory can be checked against
+one dump. Overlapping rules therefore fail instead of being silently skipped.
