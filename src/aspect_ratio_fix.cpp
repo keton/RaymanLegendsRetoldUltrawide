@@ -33,7 +33,7 @@ static safetyhook::MidHook* g_game_camera_hook;
 // Window aspect cache. The hooks run on the render thread, so the window is
 // polled on a timer instead of on every camera update: the cached window's
 // client rect every 2 s, and a full desktop search only while no window is
-// cached or the cached handle is gone.
+// cached, the cached handle is gone, or its client rect cannot be read.
 static std::atomic<float> g_screen_aspect;
 static std::atomic<unsigned long long> g_screen_aspect_stamp;
 static std::atomic<HWND> g_game_window;
@@ -82,7 +82,9 @@ static float screen_aspect(void) {
         float aspect = 0.0f;
         if (window && !IsWindow(window)) window = 0;
         if (window) {
-            read_window_aspect(window, &aspect);
+            // A hidden or zero-area window is treated as missing so the search runs again.
+            if (!read_window_aspect(window, &aspect))
+                g_game_window.store(0, std::memory_order_relaxed);
         } else {
             WindowAspect search = { GetCurrentProcessId(), 0.0f, 0, 0 };
             EnumWindows(find_game_window, (LPARAM)&search);

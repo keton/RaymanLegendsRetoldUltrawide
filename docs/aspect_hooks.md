@@ -43,8 +43,9 @@ window aspect. Shadow, light, UI, and reflection cameras have their own aspect
 aspect is read once from the largest visible window of the game process; that
 handle is cached and only its client rect is re-read, every 2 s. A full
 desktop enumeration runs again only while no window is cached yet (retried
-every 250 ms) or after the cached handle is destroyed, so no window
-enumeration or client-rect query happens on the per-camera path. Before the
+every 250 ms) or after the cached window is destroyed, hidden, or has no
+client area. No window enumeration or client-rect query happens on the
+per-camera path. Before the
 window exists, the aspect fix stays off; this only delays the fix by the
 refresh interval, it never corrupts a frame that already had a good aspect.
 
