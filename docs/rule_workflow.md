@@ -209,7 +209,9 @@ header accurate about the source value and the new value.
    rule is not covered until its metadata exists. The semantic test then
    applies each rule to the full asset and requires the widget named in the
    rule header to change as documented, so a rule that patches the wrong bytes
-   cannot pass. Without an extracted tree both skip; CI never needs game data.
+   cannot pass. The semantic test understands `aspect_ratio` headers only;
+   extend it when the rule edits another field (section 7). Without an
+   extracted tree both skip; CI never needs game data.
 
 ## 7. When the field is not modeled
 
@@ -223,6 +225,12 @@ fields. For anything after AspectRatio, extend the library instead of guessing:
 4. Add the field to `Widget`, parse it, encode it, and update
    `tools/verify_phoenix.py`.
 5. Re-run the full corpus verifier.
+6. Extend `tests/test_rules_semantic.py` for the new field. It currently reads
+   only `aspect_ratio: old -> new` headers and skips rules without one, so a
+   rule for Scale, AnchorPoint, LayoutMetrics, Alpha, or Visible needs its own
+   header parse and before/after check. Otherwise the rule is only
+   golden-matched, not proven to change the intended field.
+7. Regenerate the golden metadata after the rule is final; see step 6 above.
 
 The opaque parts are the tail header/type table and the scene-level array glue
 between root widgets. `GroupTemplate` widgets are found from the source JSON

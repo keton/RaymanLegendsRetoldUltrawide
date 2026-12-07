@@ -137,8 +137,10 @@ runs locally when `./game_assets` exists and skips otherwise.
 The matching golden test proves a rule still hits its page, not that it changes
 the intended field. `tests/test_rules_semantic.py` reads each rule's widget and
 `aspect_ratio: old -> new` header, applies the rule to the full asset, reloads
-it, and requires the named widget to change exactly that way. It is registered
-as `rules_semantic` and skips without the extracted tree:
+it, and requires the named widget to change exactly that way. It currently
+understands `aspect_ratio` only; a rule for another field must extend it (see
+`rule_workflow.md` section 7). It is registered as `rules_semantic` and skips
+without the extracted tree:
 
 ```
 python3 tests/test_rules_semantic.py --assets ./game_assets

@@ -153,6 +153,9 @@ add_test(NAME group_widgets
 add_test(NAME rule_golden
   COMMAND Python3::Interpreter "${TESTS_DIR}/test_rules_golden.py"
   WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}")
+add_test(NAME rules_semantic
+  COMMAND Python3::Interpreter "${TESTS_DIR}/test_rules_semantic.py"
+  WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}")
 add_test(NAME zstd_signature
   COMMAND Python3::Interpreter "${TESTS_DIR}/test_signature.py" zstd
   WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}")
