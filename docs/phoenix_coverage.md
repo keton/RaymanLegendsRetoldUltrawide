@@ -78,6 +78,7 @@ python3 tools/verify_phoenix.py --assets ./game_assets
 python3 tools/verify_phoenix.py --assets ./game_assets --limit 100
 python3 tests/test_phoenix_synthetic.py
 python3 tests/test_rule_synthetic.py
+python3 tools/generate_golden_metadata.py --assets ./game_assets
 python3 tests/test_rules_golden.py --assets ./game_assets
 ```
 

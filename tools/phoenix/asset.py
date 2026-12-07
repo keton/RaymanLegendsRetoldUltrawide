@@ -375,6 +375,10 @@ class Asset:
     source: Dict[str, Any]
     tail: bytes
     widgets: List[Widget] = field(default_factory=list)
+    # Widgets inside GroupTemplate records. They live in the same tail but are
+    # not part of the root WidgetInstances array; a group instance's aspect or
+    # layout still applies to them at runtime.
+    group_widgets: List[Widget] = field(default_factory=list)
     magic: bytes = b""
     root_type: str = ""
     type_table: List[TypeTableEntry] = field(default_factory=list)
@@ -382,6 +386,7 @@ class Asset:
     enum_body: Optional[EnumAssetBody] = None
     root_end_offset: int = 0
     skipped_widgets: List[Tuple[str, str, str]] = field(default_factory=list)
+    dirty_group_widgets: set = field(default_factory=set, repr=False)
 
     @classmethod
     def from_bytes(cls, data: bytes, path: Optional[Path] = None) -> "Asset":
@@ -407,6 +412,7 @@ class Asset:
         asset.root_type = MAGIC_TYPES.get(asset.magic, "")
         asset.type_table = parse_type_table(tail)
         asset._find_widgets()
+        asset._find_group_widgets()
         asset._find_root_object()
         return asset
 
@@ -414,41 +420,65 @@ class Asset:
     def load(cls, path: Path) -> "Asset":
         return cls.from_bytes(Path(path).read_bytes(), Path(path))
 
+    def _find_widget_entry(self, entry: Any, target: List[Widget]) -> None:
+        widget_obj = entry.get("Object", {})
+        class_name = widget_obj.get("Class")
+        object_id = widget_obj.get("ObjectID")
+        if class_name not in WIDGET_CLASSES or not object_id:
+            return
+        try:
+            guid_bytes = uuid.UUID(object_id).bytes_le
+        except ValueError:
+            return
+        class_bytes = struct.pack("<I", crc32_name(class_name))
+        search = 0
+        record_offset = None
+        while True:
+            index = self.tail.find(guid_bytes, search)
+            if index < 0:
+                break
+            if self.tail[index + 16 : index + 20] == class_bytes:
+                record_offset = index
+                break
+            search = index + 1
+        if record_offset is None:
+            return
+        try:
+            widget = parse_widget(self.tail, record_offset)
+        except PhoenixError as error:
+            self.skipped_widgets.append((object_id, class_name, str(error)))
+            return
+        widget.name = widget.name or widget_obj.get("Name", "")
+        target.append(widget)
+
     def _find_widgets(self) -> None:
-        obj = self.source.get("Object", {})
-        entries = obj.get("WidgetInstances", [])
+        entries = self.source.get("Object", {}).get("WidgetInstances", [])
         if not isinstance(entries, list):
             return
         for entry in entries:
-            widget_obj = entry.get("Object", {})
-            class_name = widget_obj.get("Class")
-            object_id = widget_obj.get("ObjectID")
-            if class_name not in WIDGET_CLASSES or not object_id:
-                continue
-            try:
-                guid_bytes = uuid.UUID(object_id).bytes_le
-            except ValueError:
-                continue
-            class_bytes = struct.pack("<I", crc32_name(class_name))
-            search = 0
-            record_offset = None
-            while True:
-                index = self.tail.find(guid_bytes, search)
-                if index < 0:
-                    break
-                if self.tail[index + 16 : index + 20] == class_bytes:
-                    record_offset = index
-                    break
-                search = index + 1
-            if record_offset is None:
-                continue
-            try:
-                widget = parse_widget(self.tail, record_offset)
-            except PhoenixError as error:
-                self.skipped_widgets.append((object_id, class_name, str(error)))
-                continue
-            widget.name = widget.name or widget_obj.get("Name", "")
-            self.widgets.append(widget)
+            self._find_widget_entry(entry, self.widgets)
+
+    def _find_group_widgets(self) -> None:
+        seen = set()
+
+        def walk(groups: Any) -> None:
+            if not isinstance(groups, list):
+                return
+            for group in groups:
+                if not isinstance(group, dict):
+                    continue
+                obj = group.get("Object", {})
+                entries = obj.get("WidgetInstances", [])
+                if isinstance(entries, list):
+                    for entry in entries:
+                        object_id = entry.get("Object", {}).get("ObjectID")
+                        if object_id in seen:
+                            continue
+                        seen.add(object_id)
+                        self._find_widget_entry(entry, self.group_widgets)
+                walk(obj.get("Groups", []))
+
+        walk(self.source.get("Object", {}).get("Groups", []))
 
     def _find_root_object(self) -> None:
         obj = self.source.get("Object", {})
@@ -489,7 +519,7 @@ class Asset:
     # -- editing ---------------------------------------------------------
 
     def widget(self, name: str) -> Widget:
-        for item in self.widgets:
+        for item in self.widgets + self.group_widgets:
             if item.name == name or item.object_id == name:
                 return item
         raise KeyError(f"widget {name!r} not found")
@@ -517,6 +547,8 @@ class Asset:
                 widget.set_visible(value)
             else:
                 raise KeyError(f"unsupported edit {key!r}")
+        if any(item is widget for item in self.group_widgets):
+            self.dirty_group_widgets.add(widget.record_offset)
         return widget
 
     # -- encoding --------------------------------------------------------
@@ -534,6 +566,11 @@ class Asset:
                     )
                 tail[widget.record_offset : widget.end_offset] = encoded
             else:
+                patch_widget_prefix(tail, widget)
+        # Group widgets share the prefix layout but their class-specific tails
+        # are not modeled; rewrite only the prefix of widgets edited in place.
+        for widget in self.group_widgets:
+            if widget.record_offset in self.dirty_group_widgets:
                 patch_widget_prefix(tail, widget)
         if self.enum_body is not None and self.root_object is not None:
             encoded = write_enum_asset_body(self.enum_body, self.root_object)
@@ -570,6 +607,7 @@ class Asset:
             "enum_body": self.enum_body.to_dict() if self.enum_body else None,
             "root_end_offset": self.root_end_offset,
             "widgets": [widget.to_dict() for widget in self.widgets],
+            "group_widgets": [widget.to_dict() for widget in self.group_widgets],
         }
         if include_source:
             model["source"] = self.source
@@ -620,5 +658,8 @@ class Asset:
             )
         )
         asset.widgets = [Widget.from_dict(item) for item in model.get("widgets", [])]
+        asset.group_widgets = [
+            Widget.from_dict(item) for item in model.get("group_widgets", [])
+        ]
         return asset
 

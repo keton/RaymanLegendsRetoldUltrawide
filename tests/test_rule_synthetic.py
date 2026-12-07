@@ -171,52 +171,139 @@ def check_golden() -> None:
         assets.mkdir()
         rules = root / "rules"
         rules.mkdir()
-        manifest = root / "golden.json"
+        metadata = root / "golden"
+        metadata.mkdir()
         page = b"AAAAABBBBB"
         (assets / "a.bin").write_bytes(bytes(PAGE_SIZE) + page)
         write_rule(rules, "swap", b"AAAAA", b"CCCCC")
-        manifest.write_text(
-            json.dumps(
-                {
-                    "asset": "a.bin",
-                    "chunk": 1,
-                    "page": {"size": len(page), "sha256": hashlib.sha256(page).hexdigest()},
-                    "rules": [{"name": "swap", "hits": 1, "offset": 0}],
-                    "patched_sha256": hashlib.sha256(b"CCCCCBBBBB").hexdigest(),
-                }
-            ),
-            encoding="utf-8",
-        )
+        meta = {
+            "rule": "swap",
+            "asset": "a.bin",
+            "chunk": 1,
+            "page": {"size": len(page), "sha256": hashlib.sha256(page).hexdigest()},
+            "hits": 1,
+            "offset": 0,
+            "patched_sha256": hashlib.sha256(b"CCCCCBBBBB").hexdigest(),
+        }
+        (metadata / "swap.json").write_text(json.dumps(meta), encoding="utf-8")
 
         def run_golden(*extra: str):
             return subprocess.run(
                 [
                     sys.executable,
                     str(TESTS / "test_rules_golden.py"),
-                    "--manifest", str(manifest),
+                    "--assets", str(assets),
                     "--rules-dir", str(rules),
+                    "--metadata-dir", str(metadata),
                     *extra,
                 ],
                 capture_output=True,
                 text=True,
             )
 
-        result = run_golden("--assets", str(assets))
+        result = run_golden()
         check(result.returncode == 0, f"golden assets: rc={result.returncode}\n{result.stderr}")
         check("OK: real-page golden" in result.stdout, "golden assets: missing OK")
 
-        page_file = root / "page.bin"
-        page_file.write_bytes(page)
-        result = run_golden("--page", str(page_file))
-        check(result.returncode == 0, f"golden page: rc={result.returncode}\n{result.stderr}")
-
         (assets / "a.bin").write_bytes(bytes(PAGE_SIZE) + b"XXXXXBBBBB")
-        result = run_golden("--assets", str(assets))
+        result = run_golden()
         check(
             result.returncode == 1,
             f"golden changed asset: expected rc=1, got {result.returncode}",
         )
         check("unsupported page" in result.stderr, "golden changed asset: missing hash error")
+
+        (assets / "a.bin").write_bytes(bytes(PAGE_SIZE) + page)
+        (metadata / "swap.json").unlink()
+        result = run_golden()
+        check(
+            result.returncode == 2,
+            f"golden missing metadata: expected rc=2, got {result.returncode}",
+        )
+        check(
+            "without metadata" in result.stderr,
+            "golden missing metadata: missing diagnostic",
+        )
+
+        # A rule whose 16-byte page gate still matches but whose full find
+        # changed must fail even if its metadata claims it matched nothing.
+        page = GOLDEN_PAGE
+        anchor = GOLDEN_PAGE[6:23]  # b"0123456789-beta-A"
+        (assets / "a.bin").write_bytes(bytes(PAGE_SIZE) + page)
+        write_rule(rules, "swap", anchor[:-1] + b"X", anchor[:-1] + b"Y", (len(page), 6))
+        meta = {
+            "rule": "swap",
+            "asset": "a.bin",
+            "chunk": 1,
+            "page": {"size": len(page), "sha256": hashlib.sha256(page).hexdigest()},
+            "hits": 0,
+            "offset": -1,
+            "patched_sha256": hashlib.sha256(page).hexdigest(),
+        }
+        (metadata / "swap.json").write_text(json.dumps(meta), encoding="utf-8")
+        result = run_golden()
+        check(
+            result.returncode == 1,
+            f"golden blessed no-match: expected rc=1, got {result.returncode}",
+        )
+        check(
+            "did not match" in result.stderr,
+            "golden blessed no-match: missing diagnostic",
+        )
+
+        # Metadata cannot move the offset of a rule that does match.
+        page = b"AAAAABBBBB"
+        (assets / "a.bin").write_bytes(bytes(PAGE_SIZE) + page)
+        write_rule(rules, "swap", b"AAAAA", b"CCCCC", (len(page), 0))
+        meta.update(
+            {
+                "page": {"size": len(page), "sha256": hashlib.sha256(page).hexdigest()},
+                "hits": 1,
+                "offset": 4,
+                "patched_sha256": hashlib.sha256(b"CCCCCBBBBB").hexdigest(),
+            }
+        )
+        (metadata / "swap.json").write_text(json.dumps(meta), encoding="utf-8")
+        result = run_golden()
+        check(
+            result.returncode == 1,
+            f"golden wrong offset: expected rc=1, got {result.returncode}",
+        )
+
+        # Stale metadata without a rule must fail loudly, not be ignored.
+        (metadata / "stale.json").write_text("{}\n", encoding="utf-8")
+        result = run_golden()
+        check(
+            result.returncode == 2,
+            f"golden extra metadata: expected rc=2, got {result.returncode}",
+        )
+        check(
+            "metadata without a rule: stale" in result.stderr,
+            "golden extra metadata: missing diagnostic",
+        )
+        (metadata / "stale.json").unlink()
+
+        # Rules on one page must agree on the page and patched hashes.
+        write_rule(rules, "second", b"BBBBB", b"DDDDD", (len(page), 5))
+        other = dict(meta)
+        other.update(
+            {
+                "rule": "second",
+                "offset": 5,
+                "page": {"size": len(page), "sha256": "0" * 64},
+                "patched_sha256": hashlib.sha256(b"CCCCCDDDDD").hexdigest(),
+            }
+        )
+        (metadata / "second.json").write_text(json.dumps(other), encoding="utf-8")
+        result = run_golden()
+        check(
+            result.returncode == 2,
+            f"golden disagreeing metadata: expected rc=2, got {result.returncode}",
+        )
+        check(
+            "disagree on the page" in result.stderr,
+            "golden disagreeing metadata: missing diagnostic",
+        )
 
         result = run_golden("--assets", str(root / "missing"))
         check(

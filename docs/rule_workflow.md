@@ -51,6 +51,11 @@ A `SceneTemplate` (`PHXSC`) contains widget instances. A
 `ContainerWidgetTemplate` (`PHXWI`) is a reusable widget tree. The same widget
 can appear in both, so prefer the asset the bug actually renders.
 
+Widgets inside `GroupTemplate` objects are stored outside the root
+`WidgetInstances` array. `list` prints them after the root widgets with a
+`[group]` prefix, and `patch`/`rule` accept their names. Their source JSON
+`Groups` entry is what lets the tool find the baked record.
+
 ## 2. Inspect the widget
 
 ```bash
@@ -59,8 +64,10 @@ python3 "$TOOLS/phoenix_graph.py" dump "$ASSET" -o /tmp/model.json
 ```
 
 `list` prints class, Scale, AnchorPoint, repositioning, resizing, and
-AspectRatio. `dump` adds `values_offset`, `record_offset`, `alpha_offset`,
-`visible_offset`, and the nested property/component values.
+AspectRatio. Root widgets come first; widgets inside `GroupTemplate` records
+follow with a `[group]` prefix. `dump` adds `values_offset`, `record_offset`,
+`alpha_offset`, `visible_offset`, and the nested property/component values for
+both kinds.
 
 `record_offset` is the start of the object header (GUID, class CRC, bit count,
 presence mask); `values_offset` is the first value after the mask. Generated
@@ -190,11 +197,19 @@ header accurate about the source value and the new value.
 5. Test in game one rule at a time, and prefer an enum fix over a static Scale
    when the bug depends on aspect ratio. Both DLLs bake `patches/*.rule` at
    build time, so rebuild and copy the DLL after each rule edit.
-6. Optional local golden check:
-   `python3 tests/test_rules_golden.py --assets ./game_assets` (or pass
-   `--page <dump>`). It derives the page from the extracted asset tree, then
-   verifies the page hash, per-rule hits/offsets, and final patched hash from
-   `tests/data/onboarding_page_golden.json`; without either input it skips.
+6. Generate the rule's golden metadata and run the local check:
+   ```
+   python3 tools/generate_golden_metadata.py --assets ./game_assets
+   python3 tests/test_rules_golden.py --assets ./game_assets
+   python3 tests/test_rules_semantic.py --assets ./game_assets
+   ```
+   Every rule must have `tests/data/golden/<name>.json`. The runner verifies
+   the asset page hash, the rule's hit/offset, and the page hash after all
+   rules for that page. It fails on a missing or extra metadata file, so a new
+   rule is not covered until its metadata exists. The semantic test then
+   applies each rule to the full asset and requires the widget named in the
+   rule header to change as documented, so a rule that patches the wrong bytes
+   cannot pass. Without an extracted tree both skip; CI never needs game data.
 
 ## 7. When the field is not modeled
 
@@ -210,7 +225,10 @@ fields. For anything after AspectRatio, extend the library instead of guessing:
 5. Re-run the full corpus verifier.
 
 The opaque parts are the tail header/type table and the scene-level array glue
-between widgets. Preserve those bytes; do not try to rebuild them.
+between root widgets. `GroupTemplate` widgets are found from the source JSON
+`Groups` arrays and parsed with the same widget parser, so their prefix fields
+can be patched; their class-specific tails remain opaque. Preserve those bytes;
+do not try to rebuild them.
 
 ## Worked example
 
@@ -248,6 +266,9 @@ leave Scale unchanged. The earlier 40-byte form at values offsets `0x5ee`,
   game update.
 - `ImageWidgetInstance` and `LabelWidgetInstance` class-specific tails,
   non-empty `Effects`, and the `ColorType` AnyValue payload are not modeled.
-- The installed rules use `AspectRatio_Height`; `Smallest` and `None` are not
-  verified in-game.
+- The installed rules use `AspectRatio_Height` for the 2x-size onboarding
+  fix and `AspectRatio_Smallest` for the stretched HUD/prompt fix. Play-test
+  after regenerating on a game update.
+- A `GroupTemplate` widget is exposed only when the source JSON has the
+  matching `Groups` entry; the baked tail alone is not walked.
 - The full verifier is `tools/verify_phoenix.py`; run it after any tool change.

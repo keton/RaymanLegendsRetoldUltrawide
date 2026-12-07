@@ -1,0 +1,12 @@
+{
+  "rule": "lums_wallet_subhub_aspect",
+  "asset": "steambot/baked/phoenix/assets/3ef2f3ae-ed00-41bc-aaeb-8f0e2d6a9ba5.pnxgamedata",
+  "chunk": 0,
+  "page": {
+    "size": 12474,
+    "sha256": "bdc095ab6358a7e54fc642407b339e5118c0b4511aef9ab181d9969546b1b423"
+  },
+  "hits": 1,
+  "offset": 11908,
+  "patched_sha256": "70c0a865463ce91f2573a4938fdca4391d50ff1a3c39feacbc0b8b6e4eec8a05"
+}

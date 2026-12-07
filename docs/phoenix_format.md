@@ -270,6 +270,20 @@ byte after the mask (`valuesOffset` in the library):
 in the shipped Label records. All four widget classes are now re-serialized
 from parsed fields rather than copied.
 
+### Group templates
+
+Scene and container assets can carry `Groups` in the source JSON. Each
+`GroupTemplate` object has a `WidgetInstances` array and may contain nested
+`Groups`. The baked tail stores those widget records with the same prefix and
+class-specific layout as root widgets, but outside the root `WidgetInstances`
+array.
+
+`Asset.group_widgets` resolves them from the source JSON `Groups` entry by
+ObjectID and class CRC, then parses them with the normal widget parser. `list`
+prints them with a `[group]` prefix, and `patch`/`rule` accept their names.
+Only prefix edits are applied when encoding a group widget; its class-specific
+tail is preserved byte-for-byte.
+
 ### Enums
 
 The value tables below come from `Object.Enums` in the shipped format

@@ -1,0 +1,12 @@
+{
+  "rule": "lums_board_silver_aspect",
+  "asset": "steambot/baked/phoenix/assets/7f627a66-c577-443c-8c23-3669302785ab.pnxgamedata",
+  "chunk": 1,
+  "page": {
+    "size": 5241,
+    "sha256": "298f39c4536c57fdba64c60d7ea0c8fdac75957d2e4c92e5f81c40bb7a742939"
+  },
+  "hits": 1,
+  "offset": 2180,
+  "patched_sha256": "a07dd8f6c9ece4bf54cba1021153a36e3bd6e3b05c8def619f7add3a47af7b50"
+}

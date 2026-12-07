@@ -1,15 +1,17 @@
 #!/usr/bin/env python3
-"""Local-only golden check for a real decompressed page.
+"""Local-only golden check: every rule against its real game page.
 
-The page comes from --page/RAYMAN_DUMP_PAGE, or is derived from an extracted
-asset tree: the manifest names an asset and a 0-based 64 KiB chunk. Without
-either input the test skips, so public CI never needs game data. The committed
-manifest holds only hashes, hit counts and offsets; it contains no page bytes.
+Every ``patches/<name>.rule`` has exactly one matching
+``tests/data/golden/<name>.json`` metadata file. The metadata names the
+extracted asset, the 0-based 64 KiB chunk, the page hash, the expected hit and
+offset, and the hash after all rules for that page have been applied.
+
+Without ./game_assets this skips, so public CI needs no game data. The
+metadata holds only hashes and offsets, never page bytes.
 """
 import argparse
 import hashlib
 import json
-import os
 import sys
 from pathlib import Path
 
@@ -17,109 +19,146 @@ TESTS = Path(__file__).resolve().parent
 ROOT = TESTS.parent
 TOOLS = ROOT / "tools"
 sys.path.insert(0, str(TOOLS))
-DEFAULT_MANIFEST = TESTS / "data" / "onboarding_page_golden.json"
-DEFAULT_RULES = ROOT / "patches"
+sys.path.insert(0, str(TESTS))
 DEFAULT_ASSETS = ROOT / "game_assets"
+DEFAULT_RULES = ROOT / "patches"
+DEFAULT_METADATA = TESTS / "data" / "golden"
+PAGE_SIZE = 65536
+
+
+def load_json(path: Path):
+    try:
+        return json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError) as error:
+        raise SystemExit(f"error: {path}: {error}")
+
+
+def page_for_metadata(metadata: dict, assets: Path):
+    asset_rel = metadata["asset"]
+    chunk = int(metadata["chunk"])
+    asset_path = assets / asset_rel
+    if not asset_path.is_file() and (assets / "assets" / asset_rel).is_file():
+        asset_path = assets / "assets" / asset_rel
+    if not asset_path.is_file():
+        raise SystemExit(f"error: asset not found: {asset_path}")
+    data = asset_path.read_bytes()
+    start = chunk * PAGE_SIZE
+    page = data[start : start + PAGE_SIZE]
+    if not page:
+        raise SystemExit(f"error: {asset_path} has no chunk {chunk}")
+    return page, f"{asset_path} (chunk {chunk})"
 
 
 def main() -> int:
     ap = argparse.ArgumentParser()
-    ap.add_argument("--page", default=os.environ.get("RAYMAN_DUMP_PAGE"))
-    ap.add_argument("--assets", help="extracted asset tree root (default: ./game_assets)")
-    ap.add_argument("--manifest", default=str(DEFAULT_MANIFEST))
+    ap.add_argument("--assets", default=str(DEFAULT_ASSETS))
     ap.add_argument("--rules-dir", default=str(DEFAULT_RULES))
+    ap.add_argument("--metadata-dir", default=str(DEFAULT_METADATA))
     args = ap.parse_args()
 
-    assets = Path(args.assets) if args.assets else DEFAULT_ASSETS
-    if not args.page and not assets.is_dir():
-        if args.assets:
+    assets = Path(args.assets)
+    if not assets.is_dir():
+        if args.assets != str(DEFAULT_ASSETS):
             print(f"error: assets root not found: {assets}", file=sys.stderr)
             return 2
-        print(
-            "SKIP: no --page/RAYMAN_DUMP_PAGE and no ./game_assets; "
-            "point --assets at an extracted tree"
-        )
+        print(f"SKIP: no extracted asset tree at {assets}")
         return 0
 
-    try:
-        manifest = json.loads(Path(args.manifest).read_text(encoding="utf-8"))
-    except (OSError, ValueError) as error:
-        print(f"error: manifest: {error}", file=sys.stderr)
+    rules_dir = Path(args.rules_dir)
+    metadata_dir = Path(args.metadata_dir)
+    rule_paths = sorted(rules_dir.glob("*.rule"))
+    metadata_paths = sorted(metadata_dir.glob("*.json"))
+    if not rule_paths:
+        print(f"error: no .rule files in {rules_dir}", file=sys.stderr)
         return 2
 
-    from phoenix import PAGE_SIZE
-    from test_rule import RuleError, apply_rules, load_rules
+    rules = {path.stem: path for path in rule_paths}
+    metadata = {path.stem: load_json(path) for path in metadata_paths}
+    missing_metadata = sorted(set(rules) - set(metadata))
+    extra_metadata = sorted(set(metadata) - set(rules))
+    if missing_metadata or extra_metadata:
+        if missing_metadata:
+            print(f"error: rules without metadata: {', '.join(missing_metadata)}", file=sys.stderr)
+        if extra_metadata:
+            print(f"error: metadata without a rule: {', '.join(extra_metadata)}", file=sys.stderr)
+        return 2
 
-    if args.page:
-        page_path = Path(args.page)
-        if not page_path.is_file():
-            print(f"error: page not found: {page_path}", file=sys.stderr)
-            return 2
-        page = page_path.read_bytes()
-        page_source = str(page_path)
-    else:
-        asset_rel = manifest.get("asset")
-        chunk = manifest.get("chunk")
-        if asset_rel is None or chunk is None:
+    from rule_format import parse_rule
+    from test_rule import apply_rules
+
+    groups = {}
+    for name, meta in metadata.items():
+        if meta.get("rule") != name:
             print(
-                "error: manifest has no asset/chunk; add them or pass --page",
+                f"error: {name}.json names rule {meta.get('rule')!r}",
                 file=sys.stderr,
             )
             return 2
-        asset_path = assets / asset_rel
-        if not asset_path.is_file():
-            print(f"error: asset not found: {asset_path}", file=sys.stderr)
-            return 2
-        start = int(chunk) * PAGE_SIZE
-        data = asset_path.read_bytes()
-        page = data[start : start + PAGE_SIZE]
-        page_source = f"{asset_path} (chunk {chunk})"
+        key = (str(meta["asset"]), int(meta["chunk"]))
+        groups.setdefault(key, []).append(name)
 
-    print(f"page: {page_source}")
-    page_hash = hashlib.sha256(page).hexdigest()
-    expected_page = manifest["page"]
-    if len(page) != expected_page["size"] or page_hash != expected_page["sha256"]:
-        print(
-            f"unsupported page: size={len(page)} sha256={page_hash}\n"
-            f"expected:        size={expected_page['size']} sha256={expected_page['sha256']}",
-            file=sys.stderr,
-        )
-        return 1
-
-    try:
-        patched, results = apply_rules(page, list(load_rules(args.rules_dir)))
-    except RuleError as error:
-        print(f"error: {error}", file=sys.stderr)
-        return 2
-
-    expected_rules = {rule["name"]: rule for rule in manifest["rules"]}
     failures = 0
-    for result in results:
-        name = Path(result.path).stem
-        print(
-            f"{name}: hits={result.hits} offset={result.offset} "
-            f"lengths={result.find_len}/{result.repl_len}"
-        )
-        expected = expected_rules.pop(name, None)
-        if expected is None:
-            print(f"  unexpected rule: {name}", file=sys.stderr)
-            failures += 1
-            continue
-        if result.hits != expected["hits"] or result.offset != expected["offset"]:
+    for (asset_rel, chunk), names in sorted(groups.items()):
+        group_meta = [metadata[name] for name in names]
+        page_size = {int(meta["page"]["size"]) for meta in group_meta}
+        page_hashes = {str(meta["page"]["sha256"]) for meta in group_meta}
+        patched_hashes = {str(meta["patched_sha256"]) for meta in group_meta}
+        if len(page_size) != 1 or len(page_hashes) != 1 or len(patched_hashes) != 1:
             print(
-                f"  expected hits={expected['hits']} offset={expected['offset']}",
+                f"error: metadata for {asset_rel} chunk {chunk} disagree on the page",
                 file=sys.stderr,
             )
-            failures += 1
-    for name in expected_rules:
-        print(f"  missing rule: {name}", file=sys.stderr)
-        failures += 1
+            return 2
 
-    patched_hash = hashlib.sha256(patched).hexdigest()
-    print(f"patched sha256: {patched_hash}")
-    if patched_hash != manifest["patched_sha256"]:
-        print(f"  expected {manifest['patched_sha256']}", file=sys.stderr)
-        failures += 1
+        page, page_source = page_for_metadata(group_meta[0], assets)
+        print(f"page: {page_source}")
+        expected_size = page_size.pop()
+        expected_hash = page_hashes.pop()
+        actual_hash = hashlib.sha256(page).hexdigest()
+        if len(page) != expected_size or actual_hash != expected_hash:
+            print(
+                f"unsupported page: size={len(page)} sha256={actual_hash}\n"
+                f"expected:        size={expected_size} sha256={expected_hash}",
+                file=sys.stderr,
+            )
+            return 1
+
+        ordered = sorted(names)
+        specs = []
+        for name in ordered:
+            find, replace, page_len, page_off = parse_rule(rules[name])
+            specs.append((str(rules[name]), find, replace, page_len, page_off))
+        patched, results = apply_rules(page, specs)
+        observed = {Path(result.path).stem: result for result in results}
+        for name in ordered:
+            meta = metadata[name]
+            result = observed[name]
+            hits, offset = result.hits, result.offset
+            print(f"  {name}: hits={hits} offset={offset}")
+            # Do not trust the committed metadata for the match itself: a rule
+            # whose full find changed must fail even if metadata says hits=0.
+            if hits < 1:
+                print(f"    rule did not match its page", file=sys.stderr)
+                failures += 1
+            elif result.page_len and offset != result.page_off:
+                print(
+                    f"    first hit at {offset}, not the rule's page offset {result.page_off}",
+                    file=sys.stderr,
+                )
+                failures += 1
+            if hits != int(meta["hits"]) or offset != int(meta["offset"]):
+                print(
+                    f"    expected hits={meta['hits']} offset={meta['offset']}",
+                    file=sys.stderr,
+                )
+                failures += 1
+
+        expected_patched = patched_hashes.pop()
+        actual_patched = hashlib.sha256(patched).hexdigest()
+        print(f"  patched sha256: {actual_patched}")
+        if actual_patched != expected_patched:
+            print(f"    expected {expected_patched}", file=sys.stderr)
+            failures += 1
 
     if failures:
         print(f"FAILED: {failures} mismatch(es)", file=sys.stderr)
