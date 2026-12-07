@@ -6,7 +6,7 @@ The mod is a single file, `dinput8.dll`, placed next to the game executable. It 
 
 ## Requirements
 
-You need Rayman Legends Retold on Steam (build 26720422), Windows or Linux through Proton.
+You need Rayman Legends Retold on Steam (latest build), Windows or Linux through Proton.
 
 The mod checks the game executable when it loads, so a future game update may need a new release. Check the [Releases page](https://github.com/keton/RaymanLegendsRetoldUltrawide/releases) if the mod stops working after an update.
 
@@ -25,11 +25,11 @@ The release zip also contains `dinput8_debug.dll` and a `patches` folder. You do
 
 - The game looks unchanged: check that `dinput8.dll` is directly in the folder with `RaymanLegendsRetold_steam.exe`, not in a subfolder.
 - The game does not start: remove `dinput8.dll` and try again. If the game starts without it, another DLL mod may conflict.
-- The mod stopped working after a game update: this release targets Steam build 26720422. Look for a newer release.
+- The mod stopped working after a game update: this release targets the latest game build when it was made. Look for a newer release.
 - For help, include `dinput8_log.txt` from the game folder.
 
 ## About this project
 
-This project was reverse engineered and coded with AI assistance. The findings about the game's formats and what to patch came from the project author. Play tested on Steam build 26720422 under Linux/Proton.
+This project was reverse engineered and coded with AI assistance. The findings about the game's formats and what to patch came from the project author. Play tested on the latest game update under Linux/Proton.
 
 Technical documentation, build instructions, and the rule workflow are in [`docs/`](docs/).
