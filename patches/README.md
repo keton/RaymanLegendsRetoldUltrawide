@@ -11,19 +11,29 @@ start with `../docs/rule_workflow.md`.
 ## Current onboarding rules
 
 The three installed rules change the baked `AspectRatio` enum from `Width` to
-`Height` and leave `Scale` at 1.0.
+`Height` and leave `Scale` at 1.0. All three target the onboarding asset's
+second decompressed page: `page=62319` at offsets 57294, 57572, and 57841.
 
 ## Format
 
 ```
 # OnboardingGenericPrompt [ContainerWidgetInstance]
 # aspect_ratio: Width -> Height
+# page: len=62319 off=57294
 find=<base64 of the bytes to find>
 replace=<base64 of the bytes to write>
+page=<decompressed page length>,<offset of find in that page>
 ```
 
 - `find` and `replace` must decode to the same nonzero length.
 - Every occurrence on a page is replaced.
+- `page=` is the rule's gate: the release DLL skips a page unless its
+  decompressed length equals the first value and the first 16 bytes of `find`
+  sit at the second value. It is required for release; a debug rule without it
+  scans every page and is logged as `ungated`.
+- `page=` describes the decompressed asset's own 64 KiB page, not the SDF
+  container. Recompression or a different store package of the same game data
+  does not change it; a re-baked asset does, and the rule must be regenerated.
 - Lines starting with `#` and blank lines are ignored.
 - The debug DLL loads `patches\*.rule` next to the DLL.
 - The release DLL bakes these files at build time via `tools/bake_rules.py`

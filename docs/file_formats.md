@@ -141,6 +141,14 @@ Rules are byte replacements in decompressed pages. The file format and the
 current installed rules are in `patches/README.md`; the generation workflow is
 in `rule_workflow.md`.
 
+Every release rule also carries `page=<len>,<off>`: the decompressed page it
+belongs to and the offset of its anchor. Before scanning, the loader checks
+that length and the first 16 bytes of `find` at that offset, which keeps
+unrelated streamed pages from being searched. Both values describe the
+decompressed asset, not the container: a recompressed or differently packed
+copy of the same game data keeps working, while a re-baked asset changes them
+and the rule must be regenerated.
+
 ## Locating a new widget record
 
 `tools/phoenix_graph.py rule` automates the modern 90-byte record anchor. The

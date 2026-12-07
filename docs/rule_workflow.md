@@ -145,7 +145,12 @@ python3 "$TOOLS/phoenix_graph.py" rule "$ASSET" \
 The generated anchor covers the widget ObjectID, class CRC, bit count, presence
 mask, transform, and layout enums through AspectRatio. It is unique in the asset
 and same-length. `rule` rejects non-unique anchors, edits that do not change
-the anchor, and anchors that cross a page boundary.
+the anchor, and anchors that cross a page boundary. It also emits
+`page=<length>,<offset>`: the decompressed page containing the record and the
+offset of the anchor inside it. The loader uses that gate to skip pages without
+scanning them. The values come from the asset's own uncompressed stream, so a
+recompressed or differently packed copy of the same game data keeps working;
+a re-baked asset changes them and the rule must be regenerated.
 
 The earlier 40-byte transform form is historical; see
 [`file_formats.md`](file_formats.md) and [`phoenix_format.md`](phoenix_format.md).
@@ -175,8 +180,9 @@ header accurate about the source value and the new value.
 1. `phoenix_graph.py roundtrip <patched>` still reports exact bytes.
 2. Apply the rule to the relevant dump page and run
    `tests/test_rule.py --page <dump> --rules-dir patches --apply`.
-3. Confirm the rule matches exactly once. The debug DLL log prints
-   `hits=1 off=...`.
+3. Confirm the rule matches exactly once and that its `page=` gate agrees with
+   the dump length and offset. The debug DLL log prints `hits=1 off=...` and
+   lists each rule's `page=<len>,<off>` (or `ungated`).
 4. Hand-built rules only: check the match does not straddle two decompressed
    pages. `phoenix_graph.py rule` already rejects page-crossing anchors.
 5. Test in game one rule at a time, and prefer an enum fix over a static Scale

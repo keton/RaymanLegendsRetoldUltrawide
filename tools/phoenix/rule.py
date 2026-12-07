@@ -25,6 +25,9 @@ def make_rule(asset: Asset, widget: Widget, changes: Dict[str, Any]) -> str:
             f"{widget.name or widget.object_id}: rule anchor crosses a "
             f"{PAGE_SIZE}-byte page boundary"
         )
+    page_index = (base + widget.record_offset) // PAGE_SIZE
+    page_offset = (base + widget.record_offset) % PAGE_SIZE
+    page_len = min(PAGE_SIZE, base + len(asset.tail) - page_index * PAGE_SIZE)
     find = bytearray(asset.tail[widget.record_offset : anchor_end])
     before = widget.to_dict()
     asset.patch(widget.name or widget.object_id, **changes)
@@ -44,8 +47,10 @@ def make_rule(asset: Asset, widget: Widget, changes: Dict[str, Any]) -> str:
     lines = [f"# {label} [{widget.class_name}]"]
     for key, value in changes.items():
         lines.append(f"# {key}: {before.get(key)} -> {value}")
+    lines.append(f"# page: len={page_len} off={page_offset}")
     lines.append(f"find={base64.b64encode(bytes(find)).decode('ascii')}")
     lines.append(f"replace={base64.b64encode(replace).decode('ascii')}")
+    lines.append(f"page={page_len},{page_offset}")
     return "\n".join(lines) + "\n"
 
 

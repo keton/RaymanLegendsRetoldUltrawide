@@ -1,8 +1,9 @@
 // Rayman Legends Retold Ultrawide Fix: dinput8.dll proxy.
 //
-// Two builds:
-//   -DDEBUG_BUILD=0  release: baked rules, no page dumps, short log.
-//   -DDEBUG_BUILD=1  debug:   rules from .\rules next to the DLL, page dumps.
+// Three builds:
+//   -DDEBUG_BUILD=0              release: baked rules, no page dumps, short log.
+//   -DDEBUG_BUILD=1              debug:   rules from patches\*.rule, page dumps.
+//   -DPROFILE_BUILD=1 (release)  profile: baked rules, no dumps, counters at exit.
 #include <windows.h>
 #include "main.h"
 #include "utils.h"

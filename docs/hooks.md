@@ -5,22 +5,46 @@ Current source: `src/main.cpp` (proxy and `DllMain`), `src/zstd_hook.cpp`
 already imports `dinput8.dll`, so the DLL loads at process start and forwards
 `DirectInput8Create` to `%SystemRoot%\system32\dinput8.dll`.
 
-Two builds:
+Three builds:
 
 | file | rules | dumps | log |
 |---|---|---|---|
 | `bin/dinput8.dll` (release) | baked from `patches/*.rule` | none | short |
 | `bin/dinput8_debug.dll` (debug) | `patches\*.rule` next to the DLL | `dumps/json`, `dumps/bin`, `dumps/patched` | detailed |
+| `bin/dinput8_profile.dll` (profile) | baked from `patches/*.rule` | none | short + `profile:` counters |
 
-`./build.sh` builds both through the `linux-mingw` CMake preset, bakes the
-release rules, and runs the CTest suite (Python synthetic tests plus the C
+`./build.sh` builds all three through the `linux-mingw` CMake preset, bakes
+the release rules, and runs the CTest suite (Python synthetic tests plus the C
 rule and SafetyHook tests under Wine). The proxy sources keep their C shape
 which is compiled as C++23; its DLL entry points are `extern "C"`.
 
-To use either build, copy it next to `RaymanLegendsRetold_steam.exe` as
+To use a build, copy it next to `RaymanLegendsRetold_steam.exe` as
 `dinput8.dll`. The release build needs no rules folder; the debug build reads
 `patches\*.rule` next to the DLL. Remove `dinput8.dll` to restore the game. The
 debug build writes dumps and a long log; use the release build for play.
+
+## Profiling build
+
+`bin/dinput8_profile.dll` is release-shaped (baked rules, no page dumps) with
+in-memory counters around the decompression hook. Copy it as `dinput8.dll`,
+play, then read `dinput8_log.txt` after the game exits.
+
+It records, without writing to disk while the game runs:
+
+- total calls, decompressed bytes, time in the engine decompressor and in
+  `apply_rules`, and the largest single `apply_rules` time;
+- page-size buckets and the return address of each wrapper caller as an RVA,
+  so streaming bursts can be attributed to a call site;
+- pages that matched a rule and per-rule hit counts;
+- gate passes and skips, per page and per rule;
+- one line per elapsed second with calls, bytes, and both time totals.
+
+The per-second counters are a 900-entry ring, so keep a run under 15 minutes;
+the report prints a `profile: per-second ring wrapped` line if a run passes
+that. The report is written on `DLL_PROCESS_DETACH`, so a crashed process
+loses it.
+The counters cost a few hundred cycles per decompressed page and are compiled
+out of the release and debug DLLs.
 
 ## Active hook: engine zstd wrapper
 
@@ -152,6 +176,10 @@ installation rules, logs, and update procedure.
 
 - Rules are literal byte find/replace on the decompressed page, same length,
   all occurrences.
+- Each rule's baked `page=<len>,<off>` gate is checked first: a page with a
+  different decompressed length, or without the first 16 `find` bytes at that
+  offset, is skipped without scanning. Release rules must carry the gate; debug
+  rules without one scan every page and are logged as `ungated`.
 - Same length is required: the page size, SDPX `jsonSize`, and `tailSize` are
   fixed. To change a longer/shorter text token, compensate with JSON
   whitespace; for baked binary fields, only fixed-width fields are safe.
@@ -163,12 +191,15 @@ installation rules, logs, and update procedure.
 
 The log is `dinput8_log.txt` next to the DLL and is truncated each run.
 
-- Release: header, hook result, aspect result, rules list, first match per
-  rule, summary. Target is about 11 lines per run. The hook line is
+- Release: header, hook result, aspect result, rules list (each rule with its
+  `page=<len>,<off>` gate or `ungated`), first match per rule, summary. Target
+  is about 12 lines per run. The hook line is
   `hook: zstd ok rva=<hex>` or `hook: zstd SKIP (signature matches=N)`. The
   aspect line is `aspect: ok p=<hex> s=<hex> b=<hex> g=<hex>`. If the
   `DllMain` attempt fails, the retry logs its `aspect:` line during the first
-  zstd call instead.
+  zstd call instead. The shutdown summary also has
+  `gate: passed N/M rules`; debug and profile builds additionally list each
+  gated rule that matched no page in that run.
 - A release `match:` line uses
   `match: [index] name page=<fnv64> hits=N off=<page offset>`.
 - Debug: adds one `SDPX` line per SDPX page, one `PATCH` line per matching
