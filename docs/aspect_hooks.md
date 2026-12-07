@@ -37,9 +37,13 @@ leaves the game unpatched.
 The projection and scale callbacks run only when the camera aspect matches the
 window aspect. Shadow, light, UI, and reflection cameras have their own aspect
 (a square shadow map is 1.0); widening them corrupts shadows. The window
-aspect is read from the largest visible window of the game process and cached
-for 500 ms. Before the window exists, the aspect fix stays off; the projection
-is recomputed every frame, so the first rendered frame is not affected.
+aspect is read once from the largest visible window of the game process; that
+handle is cached and only its client rect is re-read, every 2 s. A full
+desktop enumeration runs again only while no window is cached yet (retried
+every 250 ms) or after the cached handle is destroyed, so no window
+enumeration or client-rect query happens on the per-camera path. Before the
+window exists, the aspect fix stays off; this only delays the fix by the
+refresh interval, it never corrupts a frame that already had a good aspect.
 
 The game camera keeps a hardcoded 16:9 aspect even when the render camera uses
 the window aspect. RT shadows and the denoiser read the game camera, so leaving

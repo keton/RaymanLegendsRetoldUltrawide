@@ -31,14 +31,22 @@ static safetyhook::MidHook* g_border_hook;
 static safetyhook::MidHook* g_game_camera_hook;
 
 // Window aspect cache. The hooks run on the render thread, so the window is
-// polled at most twice a second instead of on every camera update.
+// polled on a timer instead of on every camera update: the cached window's
+// client rect every 2 s, and a full desktop search only while no window is
+// cached or the cached handle is gone.
 static std::atomic<float> g_screen_aspect;
 static std::atomic<unsigned long long> g_screen_aspect_stamp;
+static std::atomic<HWND> g_game_window;
+
+// Search fast while the game has no window yet, then back off once found.
+static const unsigned long long kSearchIntervalMs = 250;
+static const unsigned long long kRefreshIntervalMs = 2000;
 
 struct WindowAspect {
     DWORD pid;
     float aspect;
     unsigned int area;
+    HWND window;
 };
 
 static BOOL CALLBACK find_game_window(HWND window, LPARAM param) {
@@ -52,16 +60,36 @@ static BOOL CALLBACK find_game_window(HWND window, LPARAM param) {
     if (area <= search->area) return TRUE;
     search->area = area;
     search->aspect = (float)rect.right / (float)rect.bottom;
+    search->window = window;
     return TRUE;
+}
+
+// Re-read one known window. Returns 0 when it is hidden or has no client area.
+static int read_window_aspect(HWND window, float* aspect) {
+    RECT rect;
+    if (!IsWindowVisible(window)) return 0;
+    if (!GetClientRect(window, &rect) || rect.right <= 0 || rect.bottom <= 0) return 0;
+    *aspect = (float)rect.right / (float)rect.bottom;
+    return 1;
 }
 
 static float screen_aspect(void) {
     unsigned long long now = GetTickCount64();
-    if (now - g_screen_aspect_stamp.load(std::memory_order_relaxed) >= 500) {
+    HWND window = g_game_window.load(std::memory_order_relaxed);
+    unsigned long long interval = window ? kRefreshIntervalMs : kSearchIntervalMs;
+    if (now - g_screen_aspect_stamp.load(std::memory_order_relaxed) >= interval) {
         g_screen_aspect_stamp.store(now, std::memory_order_relaxed);
-        WindowAspect search = { GetCurrentProcessId(), 0.0f, 0 };
-        EnumWindows(find_game_window, (LPARAM)&search);
-        g_screen_aspect.store(search.aspect, std::memory_order_relaxed);
+        float aspect = 0.0f;
+        if (window && !IsWindow(window)) window = 0;
+        if (window) {
+            read_window_aspect(window, &aspect);
+        } else {
+            WindowAspect search = { GetCurrentProcessId(), 0.0f, 0, 0 };
+            EnumWindows(find_game_window, (LPARAM)&search);
+            g_game_window.store(search.window, std::memory_order_relaxed);
+            aspect = search.aspect;
+        }
+        g_screen_aspect.store(aspect, std::memory_order_relaxed);
     }
     return g_screen_aspect.load(std::memory_order_relaxed);
 }
