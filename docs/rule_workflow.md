@@ -177,7 +177,9 @@ bytes that the other's `find` requires, so the second stops matching. Generate
 a single rule with every desired field, or keep only one rule per widget.
 
 `tests/test_rule.py` applies rules sequentially to the current buffer and fails
-unless every rule matches exactly once. It exits nonzero on a no-match or a
+unless every rule for that page matches exactly once. Rules whose `page=` gate
+names a different page length are skipped, so one dump can be checked against
+the full `patches/` directory. It exits nonzero on a no-match or a
 multiple-match, so an overlapping rule set fails instead of silently doing part
 of the work. It still validates only one page.
 

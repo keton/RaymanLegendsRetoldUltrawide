@@ -73,5 +73,6 @@ python3 tests/test_rule.py --page <dump> --rules-dir patches --apply
 ```
 
 `test_rule.py` applies rules in order to the current buffer and exits nonzero
-unless each rule matches exactly once. Overlapping rules therefore fail instead
-of being silently skipped.
+unless each rule for that page matches exactly once. Rules gated to a different
+page length are skipped, so the full `patches/` directory can be checked against
+one dump. Overlapping rules therefore fail instead of being silently skipped.

@@ -156,10 +156,17 @@ def check_cli() -> None:
 
         rules = root / "gated_bad"
         rules.mkdir()
-        write_rule(rules, "gated", b"01234", b"aaaaa", (11, 0))
+        write_rule(rules, "gated", b"01234", b"aaaaa", (10, 1))
         result = run_cli(page, rules)
         check(result.returncode == 1, f"cli gated mismatch: expected rc=1, got {result.returncode}")
         check("GATE MISMATCH" in result.stdout, "cli gated mismatch: missing gate error")
+
+        rules = root / "gated_other"
+        rules.mkdir()
+        write_rule(rules, "gated", b"01234", b"aaaaa", (11, 0))
+        result = run_cli(page, rules)
+        check(result.returncode == 0, f"cli other page: expected rc=0, got {result.returncode}")
+        check("SKIP" in result.stdout, "cli other page: missing skip message")
 
 
 def check_golden() -> None:

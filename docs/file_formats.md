@@ -169,7 +169,8 @@ remains useful for inspecting or recreating it.
 5. To reproduce the older form, build the 40-byte `find` and the same with the
    new Scale; base64 both.
 6. Verify the snippet is unique in the page and test with
-   `tests/test_rule.py --page <dump> --rules-dir patches --apply`.
+   `tests/test_rule.py --page <dump> --rules-dir patches --apply`. Rules gated
+   to another page length are skipped.
 
 ## Asset extraction
 
