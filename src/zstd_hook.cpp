@@ -11,6 +11,10 @@
 #include "rules_baked.h"
 #endif
 
+#ifndef PROFILE_BUILD
+#define PROFILE_BUILD 0
+#endif
+
 static HMODULE g_self_module;      // this DLL, for the debug patches/dumps folders
 static int g_zstd_hook_installed;
 static void* g_zstd_trampoline;    // original 14 prologue bytes + jump back
@@ -19,7 +23,214 @@ ByteRule g_rules[MAX_RULES];
 int g_rule_count;
 int g_rules_loaded;
 unsigned char g_rule_already_logged[MAX_RULES];  // one "match:" line per rule
+unsigned char g_rule_gate_seen[MAX_RULES];       // page= gate passed at least once
 int g_rule_match_total;
+
+#if PROFILE_BUILD
+// In-memory profiling for bin/dinput8_profile.dll. Release-shaped rules and no
+// page dumps; counters are aggregated in memory and printed only by
+// report_shutdown, so nothing is written to disk while the game runs.
+#define PROFILE_SECONDS 900
+#define PROFILE_CALLERS 8
+
+struct ProfileSecond {
+    unsigned long long calls;
+    unsigned long long bytes;
+    unsigned long long decomp_us;
+    unsigned long long apply_us;
+    unsigned long long apply_max_us;
+};
+
+struct ProfileState {
+    unsigned long long start_ms;
+    unsigned long long total_calls;
+    unsigned long long total_bytes;
+    unsigned long long total_decomp_us;
+    unsigned long long total_apply_us;
+    unsigned long long total_apply_max_us;
+    unsigned long long pages_with_hits;
+    unsigned long long rule_hits[MAX_RULES];
+    unsigned long long rule_gate_passes[MAX_RULES];
+    unsigned long long gate_rule_skips;
+    unsigned long long gate_pages_passed;
+    unsigned long long gate_pages_skipped;
+    unsigned long long size_buckets[7];
+    unsigned long long caller_rva[PROFILE_CALLERS];
+    unsigned long long caller_calls[PROFILE_CALLERS];
+    ProfileSecond seconds[PROFILE_SECONDS];
+    unsigned long long seconds_wrapped;  // a second reached past the ring
+};
+
+static ProfileState g_profile;     // zero-initialized by the static allocator
+static long long g_profile_freq;   // QPC ticks per second, set at install
+
+static long long profile_now_us(void) {
+    if (!g_profile_freq) return 0;
+    LARGE_INTEGER now;
+    QueryPerformanceCounter(&now);
+    return (now.QuadPart / g_profile_freq) * 1000000LL +
+           (now.QuadPart % g_profile_freq) * 1000000LL / g_profile_freq;
+}
+
+static void profile_note_max(unsigned long long* slot, unsigned long long value) {
+    unsigned long long current = __atomic_load_n(slot, __ATOMIC_RELAXED);
+    while (value > current &&
+           !__atomic_compare_exchange_n(slot, &current, value, 0,
+                                        __ATOMIC_RELAXED, __ATOMIC_RELAXED)) { }
+}
+
+// Keep the first handful of distinct wrapper call sites, as RVAs from the game
+// base, so burst traffic can be attributed to a caller without guessing.
+static void profile_note_caller(const void* caller) {
+    const unsigned char* base = (const unsigned char*)game_image_base();
+    if (!base || !caller) return;
+    unsigned long long rva = (unsigned long long)((const unsigned char*)caller - base);
+    for (int i = 0; i < PROFILE_CALLERS; i++) {
+        unsigned long long known = __atomic_load_n(&g_profile.caller_rva[i], __ATOMIC_RELAXED);
+        if (known == rva) {
+            __atomic_add_fetch(&g_profile.caller_calls[i], 1, __ATOMIC_RELAXED);
+            return;
+        }
+        if (!known) {
+            unsigned long long expected = 0;
+            if (__atomic_compare_exchange_n(&g_profile.caller_rva[i], &expected, rva, 0,
+                                            __ATOMIC_RELAXED, __ATOMIC_RELAXED)) {
+                __atomic_add_fetch(&g_profile.caller_calls[i], 1, __ATOMIC_RELAXED);
+                return;
+            }
+            if (__atomic_load_n(&g_profile.caller_rva[i], __ATOMIC_RELAXED) == rva) {
+                __atomic_add_fetch(&g_profile.caller_calls[i], 1, __ATOMIC_RELAXED);
+                return;
+            }
+        }
+    }
+}
+
+static void profile_record(unsigned int len, long long decomp_us, long long apply_us,
+                           unsigned int hits, const void* caller) {
+    if (decomp_us < 0) decomp_us = 0;
+    if (apply_us < 0) apply_us = 0;
+    unsigned long long now = GetTickCount64();
+    unsigned long long second = (now - g_profile.start_ms) / 1000;
+    if (second >= PROFILE_SECONDS)
+        __atomic_store_n(&g_profile.seconds_wrapped, 1, __ATOMIC_RELAXED);
+    ProfileSecond* slot = &g_profile.seconds[second % PROFILE_SECONDS];
+    __atomic_add_fetch(&slot->calls, 1, __ATOMIC_RELAXED);
+    __atomic_add_fetch(&slot->bytes, len, __ATOMIC_RELAXED);
+    __atomic_add_fetch(&slot->decomp_us, (unsigned long long)decomp_us, __ATOMIC_RELAXED);
+    __atomic_add_fetch(&slot->apply_us, (unsigned long long)apply_us, __ATOMIC_RELAXED);
+    profile_note_max(&slot->apply_max_us, (unsigned long long)apply_us);
+
+    __atomic_add_fetch(&g_profile.total_calls, 1, __ATOMIC_RELAXED);
+    __atomic_add_fetch(&g_profile.total_bytes, len, __ATOMIC_RELAXED);
+    __atomic_add_fetch(&g_profile.total_decomp_us, (unsigned long long)decomp_us, __ATOMIC_RELAXED);
+    __atomic_add_fetch(&g_profile.total_apply_us, (unsigned long long)apply_us, __ATOMIC_RELAXED);
+    profile_note_max(&g_profile.total_apply_max_us, (unsigned long long)apply_us);
+    if (hits) __atomic_add_fetch(&g_profile.pages_with_hits, 1, __ATOMIC_RELAXED);
+
+    unsigned int bucket;
+    if (len < 1024) bucket = 0;
+    else if (len < 4096) bucket = 1;
+    else if (len < 16384) bucket = 2;
+    else if (len < 32768) bucket = 3;
+    else if (len < 65536) bucket = 4;
+    else if (len == 65536) bucket = 5;
+    else bucket = 6;
+    __atomic_add_fetch(&g_profile.size_buckets[bucket], 1, __ATOMIC_RELAXED);
+    profile_note_caller(caller);
+}
+
+static void profile_report(void) {
+    unsigned long long calls = __atomic_load_n(&g_profile.total_calls, __ATOMIC_RELAXED);
+    if (!calls) { log_line("profile: no decompression calls observed"); return; }
+    char line[256]; char* out = line;
+    out = append_str(out, "profile: calls="); out = append_dec(out, calls);
+    out = append_str(out, " bytes="); out = append_dec(out, __atomic_load_n(&g_profile.total_bytes, __ATOMIC_RELAXED));
+    out = append_str(out, " decomp_us="); out = append_dec(out, __atomic_load_n(&g_profile.total_decomp_us, __ATOMIC_RELAXED));
+    out = append_str(out, " apply_us="); out = append_dec(out, __atomic_load_n(&g_profile.total_apply_us, __ATOMIC_RELAXED));
+    out = append_str(out, " apply_max_us="); out = append_dec(out, __atomic_load_n(&g_profile.total_apply_max_us, __ATOMIC_RELAXED));
+    out = append_str(out, " pages_with_hits="); out = append_dec(out, __atomic_load_n(&g_profile.pages_with_hits, __ATOMIC_RELAXED));
+    *out++ = '\r'; *out++ = '\n';
+    write_log(line, (DWORD)(out - line));
+
+    for (int i = 0; i < PROFILE_CALLERS; i++) {
+        unsigned long long rva = __atomic_load_n(&g_profile.caller_rva[i], __ATOMIC_RELAXED);
+        if (!rva) continue;
+        out = line;
+        out = append_str(out, "profile caller rva="); out = append_hex(out, rva);
+        out = append_str(out, " calls="); out = append_dec(out, __atomic_load_n(&g_profile.caller_calls[i], __ATOMIC_RELAXED));
+        *out++ = '\r'; *out++ = '\n';
+        write_log(line, (DWORD)(out - line));
+    }
+
+    static const char* size_labels[7] = {
+        "lt1k", "lt4k", "lt16k", "lt32k", "lt64k", "eq64k", "gt64k"
+    };
+    out = line;
+    out = append_str(out, "profile sizes");
+    for (int i = 0; i < 7; i++) {
+        *out++ = ' ';
+        out = append_str(out, size_labels[i]);
+        *out++ = '=';
+        out = append_dec(out, __atomic_load_n(&g_profile.size_buckets[i], __ATOMIC_RELAXED));
+    }
+    *out++ = '\r'; *out++ = '\n';
+    write_log(line, (DWORD)(out - line));
+
+    unsigned long long gate_passes_total = 0;
+    for (int i = 0; i < g_rule_count; i++)
+        gate_passes_total += __atomic_load_n(&g_profile.rule_gate_passes[i], __ATOMIC_RELAXED);
+    out = line;
+    out = append_str(out, "profile gate pages_passed=");
+    out = append_dec(out, __atomic_load_n(&g_profile.gate_pages_passed, __ATOMIC_RELAXED));
+    out = append_str(out, " pages_skipped=");
+    out = append_dec(out, __atomic_load_n(&g_profile.gate_pages_skipped, __ATOMIC_RELAXED));
+    out = append_str(out, " rule_passes="); out = append_dec(out, gate_passes_total);
+    out = append_str(out, " rule_skips=");
+    out = append_dec(out, __atomic_load_n(&g_profile.gate_rule_skips, __ATOMIC_RELAXED));
+    *out++ = '\r'; *out++ = '\n';
+    write_log(line, (DWORD)(out - line));
+
+    for (int i = 0; i < g_rule_count; i++) {
+        unsigned long long hits = __atomic_load_n(&g_profile.rule_hits[i], __ATOMIC_RELAXED);
+        unsigned long long gate_passes =
+            __atomic_load_n(&g_profile.rule_gate_passes[i], __ATOMIC_RELAXED);
+        if (!hits && !gate_passes) continue;
+        out = line;
+        out = append_str(out, "profile rule=["); out = append_dec(out, i); out = append_str(out, "] ");
+        out = append_str(out, g_rules[i].name);
+        out = append_str(out, " hits="); out = append_dec(out, hits);
+        out = append_str(out, " gate="); out = append_dec(out, gate_passes);
+        *out++ = '\r'; *out++ = '\n';
+        write_log(line, (DWORD)(out - line));
+    }
+
+    // Seconds are a 900-entry ring: after 15 minutes a later second is added to
+    // an earlier slot, so the per-second lines below are mixed.
+    if (__atomic_load_n(&g_profile.seconds_wrapped, __ATOMIC_RELAXED)) {
+        out = line;
+        out = append_str(out, "profile: per-second ring wrapped at ");
+        out = append_dec(out, PROFILE_SECONDS);
+        out = append_str(out, " s; later seconds merged into earlier slots");
+        *out++ = '\r'; *out++ = '\n';
+        write_log(line, (DWORD)(out - line));
+    }
+    for (int i = 0; i < PROFILE_SECONDS; i++) {
+        ProfileSecond* slot = &g_profile.seconds[i];
+        unsigned long long slot_calls = __atomic_load_n(&slot->calls, __ATOMIC_RELAXED);
+        if (!slot_calls) continue;
+        out = line;
+        out = append_str(out, "profile sec="); out = append_dec(out, (ULONGLONG)i);
+        out = append_str(out, " calls="); out = append_dec(out, slot_calls);
+        out = append_str(out, " bytes="); out = append_dec(out, __atomic_load_n(&slot->bytes, __ATOMIC_RELAXED));
+        out = append_str(out, " decomp_us="); out = append_dec(out, __atomic_load_n(&slot->decomp_us, __ATOMIC_RELAXED));
+        out = append_str(out, " apply_us="); out = append_dec(out, __atomic_load_n(&slot->apply_us, __ATOMIC_RELAXED));
+        out = append_str(out, " max_us="); out = append_dec(out, __atomic_load_n(&slot->apply_max_us, __ATOMIC_RELAXED));
+        *out++ = '\r'; *out++ = '\n';
+        write_log(line, (DWORD)(out - line));
+    }
+}
+#endif
 
 #if DEBUG_BUILD
 static int g_dump_json, g_dump_bin, g_dump_patched;
@@ -69,6 +280,7 @@ static int read_rule_file(const WCHAR* path, const char* rule_name) {
     file_text[got] = 0;
     unsigned char find_data[1024], replace_data[1024];
     unsigned int find_len = 0, replace_len = 0;
+    unsigned int page_len = 0, page_off = 0;
     char* line = file_text;
     while (*line) {
         char* line_end = line;
@@ -79,10 +291,21 @@ static int read_rule_file(const WCHAR* path, const char* rule_name) {
         if (line[0] && line[0] != '#') {
             if (!strncmp(line, "find=", 5)) find_len = (unsigned int)base64_decode(line + 5, find_data, sizeof(find_data));
             else if (!strncmp(line, "replace=", 8)) replace_len = (unsigned int)base64_decode(line + 8, replace_data, sizeof(replace_data));
+            else if (!strncmp(line, "page=", 5)) {
+                const char* digits = line + 5;
+                unsigned int length = 0, offset = 0;
+                while (*digits >= '0' && *digits <= '9') length = length * 10 + (unsigned int)(*digits++ - '0');
+                if (*digits++ != ',') return 0;
+                while (*digits >= '0' && *digits <= '9') offset = offset * 10 + (unsigned int)(*digits++ - '0');
+                if (*digits) return 0;
+                page_len = length;
+                page_off = offset;
+            }
         }
         line = line_end;
     }
     if (!find_len || !replace_len || find_len != replace_len || find_len > 0x100000 || g_rule_count >= MAX_RULES) return 0;
+    if (page_len && (page_len > 65536 || (unsigned long long)page_off + find_len > page_len)) return 0;
     unsigned char* find_copy = (unsigned char*)VirtualAlloc(0, find_len, 0x3000, PAGE_READWRITE);
     unsigned char* replace_copy = (unsigned char*)VirtualAlloc(0, replace_len, 0x3000, PAGE_READWRITE);
     if (!find_copy || !replace_copy) return 0;
@@ -92,6 +315,8 @@ static int read_rule_file(const WCHAR* path, const char* rule_name) {
     rule->find = find_copy;
     rule->replace = replace_copy;
     rule->size = find_len;
+    rule->page_len = page_len;
+    rule->page_off = page_off;
     int len = 0;
     for (; rule_name[len] && len < 47; len++) rule->name[len] = rule_name[len];
     rule->name[len] = 0;
@@ -111,6 +336,12 @@ static void log_rule_list(const char* source) {
         out = line;
         out = append_str(out, "  ["); out = append_dec(out, i); out = append_str(out, "] ");
         out = append_str(out, g_rules[i].name);
+        if (g_rules[i].page_len) {
+            out = append_str(out, " page="); out = append_dec(out, g_rules[i].page_len);
+            *out++ = ','; out = append_dec(out, g_rules[i].page_off);
+        } else {
+            out = append_str(out, " ungated");
+        }
         *out++ = '\r'; *out++ = '\n';
         write_log(line, (DWORD)(out - line));
     }
@@ -152,6 +383,8 @@ void load_rules(void) {
         g_rules[i].find = g_baked_rules[i].find;
         g_rules[i].replace = g_baked_rules[i].repl;
         g_rules[i].size = g_baked_rules[i].n;
+        g_rules[i].page_len = g_baked_rules[i].page_len;
+        g_rules[i].page_off = g_baked_rules[i].page_off;
         int len = 0;
         for (; g_baked_rules[i].name[len] && len < 47; len++) g_rules[i].name[len] = g_baked_rules[i].name[len];
         g_rules[i].name[len] = 0;
@@ -231,16 +464,50 @@ static void dump_patched_page(const unsigned char* page, unsigned int len) {
 }
 #endif
 
-// Replace every occurrence of each rule's pattern in a decompressed page. The
-// first hit per rule is logged once; debug builds log every hit and dump the
-// patched page.
-void apply_rules(unsigned char* page, unsigned int len) {
+// The find patterns start with the 16-byte object GUID, which is enough to
+// recognise the rule's page without scanning it.
+#define RULE_GATE_BYTES 16
+
+// page_len 0 means no gate (debug-only hand rules) and scans every page.
+static int rule_page_matches(const ByteRule* rule, const unsigned char* page, unsigned int len) {
+    if (!rule->page_len) return 1;
+    if (len != rule->page_len) return 0;
+    if (rule->page_off + rule->size > len) return 0;
+    unsigned int prefix = rule->size < RULE_GATE_BYTES ? rule->size : RULE_GATE_BYTES;
+    return memcmp(page + rule->page_off, rule->find, prefix) == 0;
+}
+
+// Replace every occurrence of each rule whose page gate matches. The first hit
+// per rule is logged once; debug builds log every hit and dump the patched
+// page. The page hash is computed lazily, only when a rule actually matched.
+unsigned int apply_rules(unsigned char* page, unsigned int len) {
     load_rules();
-    if (!g_rule_count) return;
-    unsigned long long page_hash = fnv1a64(page, len);
+    if (!g_rule_count) return 0;
+    unsigned long long page_hash = 0;
+    int have_hash = 0;
     unsigned int hits_total = 0;
+#if PROFILE_BUILD
+    int page_had_gated_rule = 0;
+    int page_gate_passed = 0;
+#endif
     for (int i = 0; i < g_rule_count; i++) {
         ByteRule* rule = &g_rules[i];
+        if (rule->page_len) {
+#if PROFILE_BUILD
+            page_had_gated_rule = 1;
+#endif
+            if (!rule_page_matches(rule, page, len)) {
+#if PROFILE_BUILD
+                __atomic_add_fetch(&g_profile.gate_rule_skips, 1, __ATOMIC_RELAXED);
+#endif
+                continue;
+            }
+            __atomic_store_n(&g_rule_gate_seen[i], 1, __ATOMIC_RELAXED);
+#if PROFILE_BUILD
+            page_gate_passed = 1;
+            __atomic_add_fetch(&g_profile.rule_gate_passes[i], 1, __ATOMIC_RELAXED);
+#endif
+        }
         unsigned int hits = 0, first_offset = 0;
         unsigned char* cursor = page;
         unsigned int remaining = len;
@@ -248,6 +515,9 @@ void apply_rules(unsigned char* page, unsigned int len) {
             unsigned char* hit = find_bytes(cursor, remaining, rule->find, rule->size);
             if (!hit) break;
             if (!hits) first_offset = (unsigned int)(hit - page);
+            // First replacement on the page: hash it while still unmodified,
+            // so the logged page= always names the page the loader delivered.
+            if (!have_hash) { page_hash = fnv1a64(page, len); have_hash = 1; }
             memcpy(hit, rule->replace, rule->size);
             hits++;
             cursor = hit + rule->size;
@@ -255,6 +525,9 @@ void apply_rules(unsigned char* page, unsigned int len) {
         }
         if (!hits) continue;
         hits_total += hits;
+#if PROFILE_BUILD
+        __atomic_add_fetch(&g_profile.rule_hits[i], hits, __ATOMIC_RELAXED);
+#endif
 #if DEBUG_BUILD
         char line[224]; char* out = line;
         out = append_str(out, "PATCH page="); out = append_hex(out, page_hash);
@@ -279,9 +552,18 @@ void apply_rules(unsigned char* page, unsigned int len) {
 #endif
         }
     }
+#if PROFILE_BUILD
+    if (page_had_gated_rule) {
+        if (page_gate_passed)
+            __atomic_add_fetch(&g_profile.gate_pages_passed, 1, __ATOMIC_RELAXED);
+        else
+            __atomic_add_fetch(&g_profile.gate_pages_skipped, 1, __ATOMIC_RELAXED);
+    }
+#endif
 #if DEBUG_BUILD
     if (hits_total) dump_patched_page(page, len);
 #endif
+    return hits_total;
 }
 
 typedef long long (__stdcall *zstd_decompress_fn)(void*, unsigned int, void*, unsigned int, void*, void*, void*);
@@ -291,7 +573,13 @@ typedef long long (__stdcall *zstd_decompress_fn)(void*, unsigned int, void*, un
 static long long __stdcall zstd_hook(void* src, unsigned int src_size, void* dst, unsigned int dst_size,
                                      void* zstd_arg1, void* zstd_arg2, void* zstd_arg3) {
     ensure_aspect_hooks();
+#if PROFILE_BUILD
+    long long profile_start = profile_now_us();
+#endif
     long long result = ((zstd_decompress_fn)g_zstd_trampoline)(src, src_size, dst, dst_size, zstd_arg1, zstd_arg2, zstd_arg3);
+#if PROFILE_BUILD
+    long long profile_decompressed = profile_now_us();
+#endif
     // dst_size is the destination capacity; the return value is the decompressed
     // byte count. A negative result is a zstd error, so treat it as a full page.
     unsigned int page_len = dst_size;
@@ -313,7 +601,15 @@ static long long __stdcall zstd_hook(void* src, unsigned int src_size, void* dst
 #if DEBUG_BUILD
         dump_interesting_page((const unsigned char*)dst, page_len);
 #endif
+#if PROFILE_BUILD
+        long long apply_start = profile_now_us();
+        unsigned int hits = apply_rules((unsigned char*)dst, page_len);
+        long long apply_end = profile_now_us();
+        profile_record(page_len, profile_decompressed - profile_start,
+                       apply_end - apply_start, hits, __builtin_return_address(0));
+#else
         apply_rules((unsigned char*)dst, page_len);
+#endif
     }
     return result;
 }
@@ -374,6 +670,11 @@ static const char zstd_signature[] =
 // mapped game module, so no RVA is assumed.
 void install_zstd_hook(HMODULE self) {
     g_self_module = self;
+#if PROFILE_BUILD
+    LARGE_INTEGER freq;
+    if (QueryPerformanceFrequency(&freq)) g_profile_freq = freq.QuadPart;
+    g_profile.start_ms = GetTickCount64();
+#endif
     if (g_zstd_hook_installed) return;
     hook::pattern pattern(game_image_base(), zstd_signature);
     unsigned int matches = (unsigned int)pattern.size();
@@ -400,4 +701,33 @@ void report_shutdown(void) {
     out = append_str(out, "/"); out = append_dec(out, g_rule_count); out = append_str(out, " rules");
     *out++ = '\r'; *out++ = '\n';
     write_log(line, (DWORD)(out - line));
+
+    int gated_rules = 0, passed_rules = 0;
+    for (int i = 0; i < g_rule_count; i++) {
+        if (!g_rules[i].page_len) continue;
+        gated_rules++;
+        if (__atomic_load_n(&g_rule_gate_seen[i], __ATOMIC_RELAXED)) {
+            passed_rules++;
+            continue;
+        }
+#if DEBUG_BUILD || PROFILE_BUILD
+        out = line;
+        out = append_str(out, "gate: ["); out = append_dec(out, i); out = append_str(out, "] ");
+        out = append_str(out, g_rules[i].name);
+        out = append_str(out, " matched no page this run");
+        *out++ = '\r'; *out++ = '\n';
+        write_log(line, (DWORD)(out - line));
+#endif
+    }
+    if (gated_rules) {
+        out = line;
+        out = append_str(out, "gate: passed "); out = append_dec(out, passed_rules);
+        out = append_str(out, "/"); out = append_dec(out, gated_rules);
+        out = append_str(out, " rules");
+        *out++ = '\r'; *out++ = '\n';
+        write_log(line, (DWORD)(out - line));
+    }
+#if PROFILE_BUILD
+    profile_report();
+#endif
 }

@@ -11,6 +11,7 @@ Then checks decode -> encode identity, a one-field edit, and the JSON model
 round-trip, matching what verify_phoenix.py does against the retail corpus.
 Run by build.sh/CI.
 """
+import base64
 import json
 import struct
 import sys
@@ -34,10 +35,12 @@ from phoenix import (  # noqa: E402
     encode_widget,
     write_enum_asset_body,
 )
+from phoenix.rule import make_rule  # noqa: E402
 
 HEADER = b"PHXSC" + bytes.fromhex("1905010901cef4b1baf01c")
 TYPE_ID = b"\x22" * 16
 TOLERANCE = 2e-4
+PAGE_SIZE = 65536
 
 failures = []
 
@@ -172,7 +175,7 @@ def sdpx(source, tail):
     return header + json_bytes + tail, json_bytes
 
 
-def build_scene():
+def build_scene(pad=0):
     image_id, label_id, scene_id = (str(uuid.uuid4()) for _ in range(3))
     image = make_widget("ImageWidgetInstance", image_id, "Image")
     label = make_widget("LabelWidgetInstance", label_id, "Label")
@@ -195,6 +198,8 @@ def build_scene():
             ],
         }
     }
+    if pad:
+        source["Padding"] = "x" * pad
     return sdpx(source, tail)
 
 
@@ -316,9 +321,36 @@ def check_enum():
     check(rebuilt == data, "enum: JSON model round-trip mismatch")
 
 
+def check_rule_gate(pad=0):
+    data, json_bytes = build_scene(pad)
+    asset = Asset.from_bytes(data)
+    widget = asset.widget("Image")
+    text = make_rule(asset, widget, {"aspect_ratio": 3})
+    fields = dict(
+        line.split("=", 1)
+        for line in text.splitlines()
+        if "=" in line and not line.startswith("#")
+    )
+    page_len, page_off = (int(value) for value in fields["page"].split(","))
+    find = base64.b64decode(fields["find"])
+    page_start = (20 + len(json_bytes) + widget.record_offset) // PAGE_SIZE * PAGE_SIZE
+    label = f"rule gate (pad={pad})"
+    check(page_len == min(PAGE_SIZE, len(data) - page_start), f"{label}: wrong page length")
+    check(
+        page_off == 20 + len(json_bytes) + widget.record_offset - page_start,
+        f"{label}: wrong page offset",
+    )
+    check(
+        data[page_start + page_off:page_start + page_off + 16] == find[:16],
+        f"{label}: find is not at the gate offset",
+    )
+
+
 def main():
     check_scene()
     check_enum()
+    check_rule_gate()
+    check_rule_gate(70000)
     if failures:
         for message in failures:
             print(f"FAIL: {message}", file=sys.stderr)

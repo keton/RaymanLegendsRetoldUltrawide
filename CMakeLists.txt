@@ -108,6 +108,10 @@ endfunction()
 
 add_proxy_dll(dinput8 dinput8 0)
 add_proxy_dll(dinput8_debug dinput8_debug 1)
+# Profiling: baked release rules, no page dumps, in-memory decompression
+# counters written to the log at exit. Not a release artifact.
+add_proxy_dll(dinput8_profile dinput8_profile 0)
+target_compile_definitions(dinput8_profile PRIVATE PROFILE_BUILD=1)
 
 enable_testing()
 

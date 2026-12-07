@@ -51,5 +51,19 @@ int main(void) {
     // 16:9 is the reference (no-op); 32:9 must double the tan() value.
     if (aspect_reference_tan(1.0f, 16.0f / 9.0f) != 1.0f) return 8;
     if (aspect_reference_tan(1.0f, 32.0f / 9.0f) != 2.0f) return 9;
+
+    // Only the render camera follows the window. A square shadow/light camera
+    // must not be widened; unguarded it would be scaled by 9/16.
+    if (!aspect_matches_screen(32.0f / 9.0f, 32.0f / 9.0f)) return 10;
+    if (aspect_matches_screen(1.0f, 32.0f / 9.0f)) return 11;
+    if (aspect_matches_screen(16.0f / 9.0f, 0.0f)) return 12;
+    if (aspect_reference_tan(1.0f, 1.0f) != 9.0f / 16.0f) return 13;
+
+    // The engine game camera is bridged only while it still says 16:9 and the
+    // window is wider than 16:9.
+    if (!game_camera_needs_screen_aspect(16.0f / 9.0f, 32.0f / 9.0f)) return 14;
+    if (game_camera_needs_screen_aspect(32.0f / 9.0f, 32.0f / 9.0f)) return 15;
+    if (game_camera_needs_screen_aspect(16.0f / 9.0f, 16.0f / 9.0f)) return 16;
+    if (game_camera_needs_screen_aspect(16.0f / 9.0f, 4.0f / 3.0f)) return 17;
     return 0;
 }

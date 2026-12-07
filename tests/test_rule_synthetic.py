@@ -28,13 +28,15 @@ def check(ok, message):
         failures.append(message)
 
 
-def write_rule(directory: Path, name: str, find: bytes, repl: bytes) -> None:
-    (directory / f"{name}.rule").write_text(
-        "# synthetic\n"
-        f"find={base64.b64encode(find).decode('ascii')}\n"
-        f"replace={base64.b64encode(repl).decode('ascii')}\n",
-        encoding="utf-8",
-    )
+def write_rule(directory: Path, name: str, find: bytes, repl: bytes, page=None) -> None:
+    lines = [
+        "# synthetic",
+        f"find={base64.b64encode(find).decode('ascii')}",
+        f"replace={base64.b64encode(repl).decode('ascii')}",
+    ]
+    if page is not None:
+        lines.append(f"page={page[0]},{page[1]}")
+    (directory / f"{name}.rule").write_text("\n".join(lines) + "\n", encoding="utf-8")
 
 
 def run_cli(page: Path, rules: Path, *extra: str):
@@ -88,6 +90,25 @@ def check_application() -> None:
     check(patched == b"0123456789", "no-match rule changed the page")
     check(results[0].hits == 0 and results[0].offset == -1, "no-match rule: wrong result")
 
+    gated_page = b"XXXXX0123456789"
+    patched, results = apply_rules(
+        gated_page, [("g", b"0123456789", b"abcdefghij", len(gated_page), 5)]
+    )
+    check(patched == b"XXXXXabcdefghij", "gate pass: wrong patched bytes")
+    check(results[0].hits == 1 and results[0].offset == 5, "gate pass: wrong result")
+
+    patched, results = apply_rules(
+        gated_page, [("g", b"0123456789", b"abcdefghij", len(gated_page) - 1, 5)]
+    )
+    check(patched == gated_page, "gate wrong length: rule must not apply")
+    check(results[0].hits == 0 and results[0].offset == -1, "gate wrong length: wrong result")
+
+    patched, results = apply_rules(
+        gated_page, [("g", b"0123456789", b"abcdefghij", len(gated_page), 6)]
+    )
+    check(patched == gated_page, "gate wrong offset: rule must not apply")
+    check(results[0].hits == 0, "gate wrong offset: wrong result")
+
 
 def check_cli() -> None:
     with tempfile.TemporaryDirectory() as temp:
@@ -124,6 +145,21 @@ def check_cli() -> None:
         write_rule(rules, "bad", b"abc", b"de")
         result = run_cli(page, rules)
         check(result.returncode == 2, f"cli bad-length: expected rc=2, got {result.returncode}")
+
+        rules = root / "gated"
+        rules.mkdir()
+        write_rule(rules, "gated", b"01234", b"aaaaa", (10, 0))
+        out = root / "gated.bin"
+        result = run_cli(page, rules, "--apply", "--out", str(out))
+        check(result.returncode == 0, f"cli gated pass: rc={result.returncode}\n{result.stderr}")
+        check(out.exists() and out.read_bytes() == b"aaaaa56789", "cli gated pass: wrong output")
+
+        rules = root / "gated_bad"
+        rules.mkdir()
+        write_rule(rules, "gated", b"01234", b"aaaaa", (11, 0))
+        result = run_cli(page, rules)
+        check(result.returncode == 1, f"cli gated mismatch: expected rc=1, got {result.returncode}")
+        check("GATE MISMATCH" in result.stdout, "cli gated mismatch: missing gate error")
 
 
 def check_golden() -> None:

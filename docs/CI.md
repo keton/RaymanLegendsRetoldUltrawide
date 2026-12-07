@@ -58,9 +58,9 @@ CMake 3.28+ with the `linux-mingw` preset:
   Fedora `sys-root/mingw` and Debian/Ubuntu layouts.
 - `CMakePresets.json` fixes the build directory (`build/linux-mingw`) and the
   `Release` build type.
-- `CMakeLists.txt` builds `bin/dinput8.dll` and `bin/dinput8_debug.dll` and
-  generates `rules_baked.h` under `build/linux-mingw/generated/` from
-  `patches/*.rule`.
+- `CMakeLists.txt` builds `bin/dinput8.dll`, `bin/dinput8_debug.dll`, and the
+  developer-only `bin/dinput8_profile.dll` (not uploaded), and generates
+  `rules_baked.h` under `build/linux-mingw/generated/` from `patches/*.rule`.
 - `src/main.cpp` keeps its C shape but is compiled as C++23; the DLL entry
   points are inside an `extern "C"` block.
 - `external/hooking.patterns` is a submodule. CMake compiles a build-tree copy
