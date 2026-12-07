@@ -41,13 +41,11 @@ The artifact `dinput8-build` contains:
 dinput8.dll
 dinput8_debug.dll
 RaymanLegendsRetoldUltrawideFix-<version>.zip
-patches/
 ```
 
 Branch artifacts are retained 90 days. Tag releases attach the two DLLs and
-the zip; the draft keeps the same files permanently once published. The
-package's `patches/` folder is the runtime folder the debug DLL reads; it is
-populated from the repo's `patches/*.rule`.
+the zip; the draft keeps the same files permanently once published. Both DLLs
+bake `patches/*.rule` at build time, so the zip carries no rules folder.
 
 ## Build system
 
@@ -58,9 +56,9 @@ CMake 3.28+ with the `linux-mingw` preset:
   Fedora `sys-root/mingw` and Debian/Ubuntu layouts.
 - `CMakePresets.json` fixes the build directory (`build/linux-mingw`) and the
   `Release` build type.
-- `CMakeLists.txt` builds `bin/dinput8.dll`, `bin/dinput8_debug.dll`, and the
-  developer-only `bin/dinput8_profile.dll` (not uploaded), and generates
-  `rules_baked.h` under `build/linux-mingw/generated/` from `patches/*.rule`.
+- `CMakeLists.txt` builds `bin/dinput8.dll` and `bin/dinput8_debug.dll`, and
+  generates `rules_baked.h` under `build/linux-mingw/generated/` from
+  `patches/*.rule`.
 - `src/main.cpp` keeps its C shape but is compiled as C++23; the DLL entry
   points are inside an `extern "C"` block.
 - `external/hooking.patterns` is a submodule. CMake compiles a build-tree copy

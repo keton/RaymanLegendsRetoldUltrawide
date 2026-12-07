@@ -19,7 +19,7 @@ The mod checks the game executable when it loads, so a future game update may ne
 5. Copy `dinput8.dll` from the extracted release into the folder that opens. It must sit next to `RaymanLegendsRetold_steam.exe`.
 6. Start the game.
 
-The release zip also contains `dinput8_debug.dll` and a `patches` folder. You do not need them for normal play; they are for troubleshooting and development.
+The release zip also contains `dinput8_debug.dll`. You do not need it for normal play; it is for troubleshooting and development.
 
 ## If something does not work
 

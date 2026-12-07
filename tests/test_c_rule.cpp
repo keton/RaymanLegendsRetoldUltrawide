@@ -1,5 +1,6 @@
 #include "../src/utils.h"
 #include "../src/zstd_hook.h"
+#include "../src/zstd_hook_debug.h"
 #include "../src/main.h"
 #include "../src/aspect_ratio_fix.h"
 #include <string.h>
@@ -29,8 +30,8 @@ static int read_page_file(unsigned char** out, DWORD* out_len) {
     return 1;
 }
 
-// Replace the folder-loaded rules with direct in-memory rules. This keeps the
-// overlap/order cases independent of filesystem enumeration order.
+// Replace the baked rules with direct in-memory rules. This keeps the
+// overlap/order cases independent of the generated header.
 static void reset_rules(void) {
     g_rules_loaded = 1;
     g_rule_count = 0;
@@ -52,6 +53,27 @@ static void add_rule(const char* find, const char* replace, const char* name) {
     g_rule_count++;
 }
 
+// Build the dump name the debug DLL uses for `data`.
+static void dump_name(char* out, const unsigned char* data, unsigned int len) {
+    char* p = out;
+    p = append_str(p, "page_"); p = append_dec(p, len);
+    p = append_str(p, "_"); p = append_hex(p, fnv1a64(data, len));
+    p = append_str(p, ".json"); *p = 0;
+}
+
+// True when dinput8_log.txt contains `needle`.
+static int log_contains(const char* needle) {
+    HANDLE log = CreateFileW(L"dinput8_log.txt", GENERIC_READ,
+                             FILE_SHARE_READ | FILE_SHARE_WRITE, 0,
+                             OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, 0);
+    if (!log || log == INVALID_HANDLE_VALUE) return 0;
+    char text[4096]; DWORD len = 0;
+    ReadFile(log, text, sizeof(text) - 1, &len, 0);
+    CloseHandle(log);
+    text[len] = 0;
+    return strstr(text, needle) != 0;
+}
+
 // Apply the current rules to `input` and require `expected` present and
 // `forbidden` absent.
 static int apply_case(const char* input, const char* expected, const char* forbidden) {
@@ -67,9 +89,12 @@ static int apply_case(const char* input, const char* expected, const char* forbi
 }
 
 int main(void) {
+    log_open_next_to_module((HMODULE)GetModuleHandleW(0));
     unsigned char* page = 0;
     DWORD total = 0;
     if (!read_page_file(&page, &total)) return 2;
+    reset_rules();
+    add_rule("TOKEN", "PATCH", "fixture");
     apply_rules(page, total);
     int ok = contains_text(page, total, "PATCH") && !contains_text(page, total, "TOKEN");
     VirtualFree(page, 0, 0x8000);
@@ -125,7 +150,6 @@ int main(void) {
     if (!apply_case("xxx01234yyy", "xxxaaaaayyy", "01234")) return 17;
 
     // The match log's page= hash must name the page before any replacement.
-    log_open_next_to_module((HMODULE)GetModuleHandleW(0));
     reset_rules();
     add_rule("01234", "aaaaa", "hash");
     g_rules[0].page_len = 10; g_rules[0].page_off = 0;
@@ -135,15 +159,43 @@ int main(void) {
     if (apply_rules(hash_page, 10) != 1) return 18;
     char expected[32]; char* out = expected;
     out = append_str(out, "page="); out = append_hex(out, expected_hash); *out = 0;
-    HANDLE log = CreateFileW(L"dinput8_log.txt", GENERIC_READ,
-                             FILE_SHARE_READ | FILE_SHARE_WRITE, 0,
-                             OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, 0);
-    if (!log || log == INVALID_HANDLE_VALUE) return 19;
-    char log_text[4096]; DWORD log_len = 0;
-    ReadFile(log, log_text, sizeof(log_text) - 1, &log_len, 0);
-    CloseHandle(log);
-    log_text[log_len] = 0;
-    if (!strstr(log_text, expected)) return 20;
+    log_flush(5000);
+    if (!log_contains(expected)) return 19;
+
+    // Process termination: the writer is gone and its queue lock may be held,
+    // so the line must reach the file without flushing the queue.
+    log_begin_process_exit();
+    log_line("direct: exit write");
+    if (!log_contains("direct: exit write")) return 20;
+
+    // Dumps: only SDPX container chunks and PHX* tail chunks are queued.
+    // log_flush also waits for the async dump writer.
+    g_self_module = (HMODULE)GetModuleHandleW(0);
+    unsigned char sdpx[32] = {0};
+    memcpy(sdpx, "SDPX", 4);
+    unsigned char tail[32] = {0};
+    memcpy(tail + 7, "PHXSC", 5);
+    unsigned char other[32] = {0};
+    memcpy(other, "plain data", 10);
+    zstd_hook_observe_page_begin(sdpx, sizeof sdpx);
+    zstd_hook_observe_page_begin(tail, sizeof tail);
+    zstd_hook_observe_page_begin(other, sizeof other);
+    log_flush(5000);
+
+    WCHAR dump_path[300];
+    DWORD dump_len = GetModuleFileNameW((HMODULE)GetModuleHandleW(0), dump_path, 300);
+    if (!dump_len || dump_len >= 250) return 21;
+    WCHAR* dump_file = append_wide_ascii(dll_dir_end(dump_path), "dumps\\json\\");
+    char name[80];
+    dump_name(name, sdpx, sizeof sdpx);
+    append_wide_ascii(dump_file, name);
+    if (GetFileAttributesW(dump_path) == INVALID_FILE_ATTRIBUTES) return 22;
+    dump_name(name, tail, sizeof tail);
+    append_wide_ascii(dump_file, name);
+    if (GetFileAttributesW(dump_path) == INVALID_FILE_ATTRIBUTES) return 23;
+    dump_name(name, other, sizeof other);
+    append_wide_ascii(dump_file, name);
+    if (GetFileAttributesW(dump_path) != INVALID_FILE_ATTRIBUTES) return 24;
 
     return 0;
 }

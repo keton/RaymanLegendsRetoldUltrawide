@@ -1,7 +1,7 @@
 # Patches
 
-This folder holds the `.rule` patches. Copy the whole folder next to
-`dinput8.dll` for a debug build.
+This folder holds the `.rule` patches. Both DLLs bake them at build time; do
+not copy this folder next to the game.
 
 One rule per `.rule` file: base64 `find=` and `replace=` lines plus comments.
 The asset format, field offsets, and enum values are in
@@ -27,23 +27,22 @@ page=<decompressed page length>,<offset of find in that page>
 
 - `find` and `replace` must decode to the same nonzero length.
 - Every occurrence on a page is replaced.
-- `page=` is the rule's gate: the release DLL skips a page unless its
-  decompressed length equals the first value and the first 16 bytes of `find`
-  sit at the second value. It is required for release; a debug rule without it
-  scans every page and is logged as `ungated`.
+- `page=` is the rule's gate: the DLL skips a page unless its decompressed
+  length equals the first value and the first 16 bytes of `find` sit at the
+  second value. It is required for shipped rules; a hand rule without it scans
+  every page and is logged as `ungated`.
 - `page=` describes the decompressed asset's own 64 KiB page, not the SDF
   container. Recompression or a different store package of the same game data
   does not change it; a re-baked asset does, and the rule must be regenerated.
 - Lines starting with `#` and blank lines are ignored.
-- The debug DLL loads `patches\*.rule` next to the DLL.
-- The release DLL bakes these files at build time via `tools/bake_rules.py`
-  into the build tree (`build/linux-mingw/generated/rules_baked.h`); it does not
-  read the folder.
+- Both DLLs bake these files at build time via `tools/bake_rules.py` into the
+  build tree (`build/linux-mingw/generated/rules_baked.h`); neither reads the
+  folder at runtime.
 
 A rule must match inside one decompressed page; `phoenix_graph.py rule` refuses
 an anchor that crosses the 64 KiB page boundary.
 
-Patch the **baked `PHXS` graph**, not the source JSON. Keep only one rule per
+Patch the **baked `PHX*` graph**, not the source JSON. Keep only one rule per
 widget: anchors include the transform and layout fields, so two rules for the
 same widget overlap and the second stops matching. Generate one rule with every
 desired field, or replace the old rule.

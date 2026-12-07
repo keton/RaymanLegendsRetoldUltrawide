@@ -1,9 +1,9 @@
 // Rayman Legends Retold Ultrawide Fix: dinput8.dll proxy.
 //
-// Three builds:
-//   -DDEBUG_BUILD=0              release: baked rules, no page dumps, short log.
-//   -DDEBUG_BUILD=1              debug:   rules from patches\*.rule, page dumps.
-//   -DPROFILE_BUILD=1 (release)  profile: baked rules, no dumps, counters at exit.
+// Two builds:
+//   -DDEBUG_BUILD=0  release: no page dumps, short log.
+//   -DDEBUG_BUILD=1  debug:   page dumps and detailed log.
+// Both use the same baked rules.
 #include <windows.h>
 #include "main.h"
 #include "utils.h"
@@ -63,9 +63,12 @@ __declspec(dllexport) HRESULT __stdcall DirectInput8Create(void* instance, DWORD
 // Attach: open the log next to the DLL, hook zstd, install the aspect hooks,
 // load rules. Detach: log the dump counters and how many rules ever matched.
 BOOL __stdcall DllMain(HINSTANCE self, DWORD reason, LPVOID reserved) {
-    (void)reserved;
     if (reason == DLL_PROCESS_DETACH) {
+        // Non-null reserved means process termination: the writer thread is
+        // gone, so write the summary synchronously instead of queueing it.
+        if (reserved) log_begin_process_exit();
         report_shutdown();
+        log_flush(5000);
         return 1;
     }
     if (reason != DLL_PROCESS_ATTACH) return 1;

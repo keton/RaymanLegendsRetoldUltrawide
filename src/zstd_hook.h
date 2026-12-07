@@ -4,7 +4,7 @@
 
 // Find the zstd decompressor by its byte signature in the game exe image from
 // game_image_base() and install the hook at the match. `self` locates the
-// patches/dumps folders next to this DLL in debug builds.
+// dumps folder next to this DLL in debug builds.
 void install_zstd_hook(HMODULE self);
 
 // Log the dump counters (debug builds) and how many rules ever matched.
@@ -16,8 +16,8 @@ typedef struct {
     const unsigned char* find;
     const unsigned char* replace;
     unsigned int size;
-    // Decompressed page the rule belongs to. page_len 0 means no gate (debug
-    // rules only): scan every page. Otherwise the DLL skips a page unless its
+    // Decompressed page the rule belongs to. page_len 0 means no gate (test
+    // rules): scan every page. Otherwise the DLL skips a page unless its
     // length matches and the first bytes of find sit at page_off.
     unsigned int page_len;
     unsigned int page_off;
@@ -30,8 +30,7 @@ extern unsigned char g_rule_already_logged[MAX_RULES];  // one "match:" line per
 extern unsigned char g_rule_gate_seen[MAX_RULES];       // page gate passed at least once
 extern int g_rule_match_total;
 
-// Fill g_rules once: debug builds scan patches\*.rule next to this DLL, release
-// builds copy the baked arrays.
+// Fill g_rules once from the baked arrays.
 void load_rules(void);
 
 // Replace every occurrence of each rule whose page gate matches. Returns the

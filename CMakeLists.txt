@@ -91,9 +91,12 @@ function(link_mingw_runtime target)
     -Wl,--whole-archive -Wl,-Bstatic winpthread -Wl,-Bdynamic -Wl,--no-whole-archive)
 endfunction()
 
-function(add_proxy_dll target output_name debug_build)
+function(add_proxy_dll target output_name debug_build hook_source)
   add_library(${target} SHARED
     ${PROXY_SOURCES} "${RULES_HEADER}")
+  if(hook_source)
+    target_sources(${target} PRIVATE "${hook_source}")
+  endif()
   set_target_properties(${target} PROPERTIES
     OUTPUT_NAME "${output_name}"
     PREFIX ""
@@ -106,28 +109,24 @@ function(add_proxy_dll target output_name debug_build)
   link_mingw_runtime(${target})
 endfunction()
 
-add_proxy_dll(dinput8 dinput8 0)
-add_proxy_dll(dinput8_debug dinput8_debug 1)
-# Profiling: baked release rules, no page dumps, in-memory decompression
-# counters written to the log at exit. Not a release artifact.
-add_proxy_dll(dinput8_profile dinput8_profile 0)
-target_compile_definitions(dinput8_profile PRIVATE PROFILE_BUILD=1)
+# The release build uses only zstd_hook.cpp. The debug DLL adds
+# zstd_hook_debug.cpp; both builds use the same baked rules.
+add_proxy_dll(dinput8 dinput8 0 "")
+add_proxy_dll(dinput8_debug dinput8_debug 1 "${SRC_DIR}/zstd_hook_debug.cpp")
 
 enable_testing()
 
 set(TEST_FIXTURE_DIR "${CMAKE_CURRENT_BINARY_DIR}/tests")
-file(MAKE_DIRECTORY "${TEST_FIXTURE_DIR}/patches")
 file(WRITE "${TEST_FIXTURE_DIR}/page.json" "TOKEN\r\nTOKEN\r\n")
-file(WRITE "${TEST_FIXTURE_DIR}/patches/test.rule" "# test rule: TOKEN -> PATCH\nfind=VE9LRU4=\nreplace=UEFUQ0g=\n")
 
 add_executable(test_c_rule
   "${TESTS_DIR}/test_c_rule.cpp" "${SRC_DIR}/zstd_hook.cpp" "${SRC_DIR}/utils.cpp"
-  "${HOOKING_PATTERNS_SRC}")
+  "${SRC_DIR}/zstd_hook_debug.cpp" "${RULES_HEADER}" "${HOOKING_PATTERNS_SRC}")
 set_target_properties(test_c_rule PROPERTIES
   RUNTIME_OUTPUT_DIRECTORY "${TEST_FIXTURE_DIR}"
   CROSSCOMPILING_EMULATOR wine)
 target_include_directories(test_c_rule PRIVATE
-  "${HOOKING_PATTERNS_DIR}" "${COMPAT_INCLUDE_DIR}")
+  "${GENERATED_DIR}" "${HOOKING_PATTERNS_DIR}" "${COMPAT_INCLUDE_DIR}")
 target_compile_definitions(test_c_rule PRIVATE
   DEBUG_BUILD=1 APP_VERSION="${APP_VERSION}")
 link_mingw_runtime(test_c_rule)

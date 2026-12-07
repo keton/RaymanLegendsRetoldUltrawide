@@ -43,10 +43,8 @@ jobs:
         run: |
           mkdir -p dist
           cp bin/dinput8.dll bin/dinput8_debug.dll dist/
-          mkdir -p dist/patches
-          cp patches/*.rule dist/patches/
           (cd dist && zip -r "RaymanLegendsRetoldUltrawideFix-${APP_VERSION}.zip" \
-            dinput8.dll dinput8_debug.dll patches)
+            dinput8.dll dinput8_debug.dll)
       - uses: actions/upload-artifact@v7
         with:
           name: dinput8-build

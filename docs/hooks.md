@@ -1,50 +1,29 @@
 # Hooks
 
-Current source: `src/main.cpp` (proxy and `DllMain`), `src/zstd_hook.cpp`
-(hook and rule engine). It is a `dinput8.dll` proxy: the game
+Current source: `src/main.cpp` (proxy and `DllMain`) and
+`src/zstd_hook.cpp` (release zstd hook and rule engine). The debug DLL also
+links `src/zstd_hook_debug.cpp`, which holds the page dumps and PATCH log.
+`src/zstd_hook_debug.h` is the small interface between them; the release
+build never compiles the debug file. It is a `dinput8.dll` proxy: the game
 already imports `dinput8.dll`, so the DLL loads at process start and forwards
 `DirectInput8Create` to `%SystemRoot%\system32\dinput8.dll`.
 
-Three builds:
+Two builds:
 
 | file | rules | dumps | log |
 |---|---|---|---|
 | `bin/dinput8.dll` (release) | baked from `patches/*.rule` | none | short |
-| `bin/dinput8_debug.dll` (debug) | `patches\*.rule` next to the DLL | `dumps/json`, `dumps/bin`, `dumps/patched` | detailed |
-| `bin/dinput8_profile.dll` (profile) | baked from `patches/*.rule` | none | short + `profile:` counters |
+| `bin/dinput8_debug.dll` (debug) | baked from `patches/*.rule` | `dumps/json` | detailed |
 
-`./build.sh` builds all three through the `linux-mingw` CMake preset, bakes
-the release rules, and runs the CTest suite (Python synthetic tests plus the C
-rule and SafetyHook tests under Wine). The proxy sources keep their C shape
-which is compiled as C++23; its DLL entry points are `extern "C"`.
+`./build.sh` builds both through the `linux-mingw` CMake preset, bakes the
+rules, and runs the CTest suite (Python synthetic tests plus the C rule and
+SafetyHook tests under Wine). The proxy sources keep their C shape which is
+compiled as C++23; its DLL entry points are `extern "C"`.
 
 To use a build, copy it next to `RaymanLegendsRetold_steam.exe` as
-`dinput8.dll`. The release build needs no rules folder; the debug build reads
-`patches\*.rule` next to the DLL. Remove `dinput8.dll` to restore the game. The
-debug build writes dumps and a long log; use the release build for play.
-
-## Profiling build
-
-`bin/dinput8_profile.dll` is release-shaped (baked rules, no page dumps) with
-in-memory counters around the decompression hook. Copy it as `dinput8.dll`,
-play, then read `dinput8_log.txt` after the game exits.
-
-It records, without writing to disk while the game runs:
-
-- total calls, decompressed bytes, time in the engine decompressor and in
-  `apply_rules`, and the largest single `apply_rules` time;
-- page-size buckets and the return address of each wrapper caller as an RVA,
-  so streaming bursts can be attributed to a call site;
-- pages that matched a rule and per-rule hit counts;
-- gate passes and skips, per page and per rule;
-- one line per elapsed second with calls, bytes, and both time totals.
-
-The per-second counters are a 900-entry ring, so keep a run under 15 minutes;
-the report prints a `profile: per-second ring wrapped` line if a run passes
-that. The report is written on `DLL_PROCESS_DETACH`, so a crashed process
-loses it.
-The counters cost a few hundred cycles per decompressed page and are compiled
-out of the release and debug DLLs.
+`dinput8.dll`. Neither build reads a rules folder; edit `patches/*.rule` and
+rebuild. Remove `dinput8.dll` to restore the game. The debug build writes dumps
+and a long log; use the release build for play.
 
 ## Active hook: engine zstd wrapper
 
@@ -86,7 +65,7 @@ any of these RVAs. The worker selects a decompressor from the codec byte:
 | codec | path |
 |---|---|
 | `1` | async/gpu attempt via vtable `[global 0x1486e0880]+0x18`; CPU fallback `0x1402fe960` |
-| `0x13` (19) | direct CPU zstd wrapper at `0x31d2c0` in the current build — the SDPX/PHXS pages |
+| `0x13` (19) | direct CPU zstd wrapper at `0x31d2c0` in the current build — the SDPX/PHX* pages |
 | `0x14` (20) | `0x31d4b0` |
 | `3` | `0x31d520` |
 
@@ -136,16 +115,17 @@ failed allocation logs `hook: install failed, VirtualAlloc failed`.
    wrapper itself calls the zstd decode with `(ctx, dst, dstCap, src, srcSize)`.
 5. Rebuild the debug DLL and confirm `hook: zstd ok rva=...` in
    `dinput8_log.txt`.
-6. Confirm the page path: `dumps/json` must contain the SDPX page, and the
+6. Confirm the page path: `dumps/json` must contain an SDPX page, and the
    log must show `SDPX page=... json=... tail=...`.
-7. Re-generate rules from the new dump (see `file_formats.md`); the byte
-   anchors move with the baked graph, the rule format does not.
+7. Re-generate rules from the extracted asset tree (see `rule_workflow.md`);
+   the byte anchors move with the baked graph, the rule format does not.
 
 ## What is not hooked anymore
 
 Earlier recon stages installed extra hooks. They are removed from the source
 and are not part of the release. Keep them out unless a new investigation
-needs them, and then gate them under `DEBUG_BUILD` with bounded logging.
+needs them; put investigation-only code in `src/zstd_hook_debug.cpp` (or a
+separate debug source) with bounded logging.
 
 | purpose | RVA | note |
 |---|---|---|
@@ -157,7 +137,7 @@ needs them, and then gate them under `DEBUG_BUILD` with bounded logging.
 | IAT slots | `0x1a6d3b70`+ | CreateFileW/A, ReadFile, mappings, attributes, find |
 
 The IAT hooks were used to map the SDF/DirectStorage path. The active patch
-does not need file I/O hooks; dumps and rules use direct Win32 calls.
+does not need file I/O hooks; dumps use a background writer thread.
 
 ## Aspect-ratio hooks
 
@@ -180,8 +160,8 @@ installation rules, logs, and update procedure.
   all occurrences.
 - Each rule's baked `page=<len>,<off>` gate is checked first: a page with a
   different decompressed length, or without the first 16 `find` bytes at that
-  offset, is skipped without scanning. Release rules must carry the gate; debug
-  rules without one scan every page and are logged as `ungated`.
+  offset, is skipped without scanning. Shipped rules must carry the gate; a
+  hand rule without one scans every page and is logged as `ungated`.
 - Same length is required: the page size, SDPX `jsonSize`, and `tailSize` are
   fixed. To change a longer/shorter text token, compensate with JSON
   whitespace; for baked binary fields, only fixed-width fields are safe.
@@ -193,18 +173,20 @@ installation rules, logs, and update procedure.
 
 The log is `dinput8_log.txt` next to the DLL and is truncated each run.
 
-- Release: header, hook result, aspect result, rules list (each rule with its
-  `page=<len>,<off>` gate or `ungated`), first match per rule, summary. Target
-  is about 12 lines per run. The hook line is
+- Both builds: header, hook result, aspect result, rules list (each rule with
+  its `page=<len>,<off>` gate or `ungated`), first match per rule, summary.
+  Target is about 12 lines per run. The hook line is
   `hook: zstd ok rva=<hex>` or `hook: zstd SKIP (signature matches=N)`. The
   aspect line is `aspect: ok p=<hex> s=<hex> b=<hex> g=<hex>`. If the
   `DllMain` attempt fails, the retry logs its `aspect:` line during the first
   zstd call instead. The shutdown summary also has
-  `gate: passed N/M rules`; debug and profile builds additionally list each
-  gated rule that matched no page in that run.
-- A release `match:` line uses
+  `gate: passed N/M rules`; the debug build additionally lists each gated rule
+  that matched no page in that run.
+- A `match:` line uses
   `match: [index] name page=<fnv64> hits=N off=<page offset>`.
 - Debug: adds one `SDPX` line per SDPX page, one `PATCH` line per matching
-  page, and a `dumps: json/bins/patched` summary.
-- `dumps/json` holds JSON-looking pages, `dumps/bin` holds non-JSON pages that
-  name a HUD asset, `dumps/patched` holds post-patch pages.
+  page, and a `dumps: json=N` summary.
+- `dumps/json` holds each asset's SDPX container chunk and any chunk carrying a
+  `PHX*` tail magic. Middle JSON chunks of an asset larger than 128 KiB are not
+  dumped. The debug writer queues dumps and log lines to a background thread,
+  so the game thread does not wait on the disk.

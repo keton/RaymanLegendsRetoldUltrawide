@@ -36,8 +36,10 @@ not match the filename; the filename GUID matches the scene JSON `ObjectID`.
 
 If the asset is not extracted, use the
 [Rayman Legends Retold Galanthus fork](https://github.com/keton/Galanthus/tree/dev/RaymanLegendsRetold)
-by its SDPX asset path. If only live dumps exist, concatenate the pages until
-the SDPX header sizes add up, then treat the result as the asset.
+by its SDPX asset path. Live dumps only keep the SDPX chunk and chunks carrying
+a `PHX*` tail magic, so concatenating dump pages rebuilds the asset only when
+it has no middle chunks (as in the onboarding sample). Middle JSON chunks of a
+larger asset are not dumped; extract the asset instead.
 
 Validate the target before editing:
 
@@ -186,7 +188,8 @@ header accurate about the source value and the new value.
 4. Hand-built rules only: check the match does not straddle two decompressed
    pages. `phoenix_graph.py rule` already rejects page-crossing anchors.
 5. Test in game one rule at a time, and prefer an enum fix over a static Scale
-   when the bug depends on aspect ratio.
+   when the bug depends on aspect ratio. Both DLLs bake `patches/*.rule` at
+   build time, so rebuild and copy the DLL after each rule edit.
 6. Optional local golden check:
    `python3 tests/test_rules_golden.py --assets ./game_assets` (or pass
    `--page <dump>`). It derives the page from the extracted asset tree, then

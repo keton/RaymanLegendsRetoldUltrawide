@@ -48,12 +48,12 @@ OnboardingPrompt live dumps:
 | piece | dump | bytes |
 |---|---|---|
 | SDPX + JSON start | `dumps/json/page_65536_f9bf1602f531480.json` | `20 + 65516` |
-| JSON end + pad + PHXS | `dumps/json/page_62319_f756a24462df5e4e.json` | `55798 + 3 + 6518` |
+| JSON end + pad + PHXSC | `dumps/json/page_62319_f756a24462df5e4e.json` | `55798 + 3 + 6518` |
 
 - Joined JSON: 121314 bytes, CRLF, sha256
   `69645e4b6650ffb2d037ff47acfa7bbf26595905cf878f3fefee3afa3b5819c1`.
 - SDPX `jsonSize = 121317` (121314 + 3 pad), `tailSize = 6518`.
-- The `PHXS` tail starts at page-2 offset `55801`.
+- The `PHXSC` tail starts at page-2 offset `55801`.
 
 ## Phoenix text sidecars (`.pnx*`)
 
@@ -105,9 +105,10 @@ expect the raw JSON GUID bytes in the baked graph. `myPhoenixCoreVersion`
 `datapathsconfig.juice` points at `phoenix/formatdescriptors` and
 `phoenix/system/PhoenixData.fruit`.
 
-## PHXS baked graph
+## PHX* baked graph
 
-- Starts with `PHXS`; the payload is a compact binary object graph.
+- Starts with a `PHX*` magic (`PHXSC` for the onboarding scene); the payload is
+  a compact binary object graph.
 - Primitive values are little-endian. A widget transform is ten contiguous
   floats: `Position.xyz, Pivot.xyz, 0, Scale.xyz`.
 - The widget record layout is decoded for all four instance classes:
@@ -163,7 +164,7 @@ remains useful for inspecting or recreating it.
 2. Read the `.pnxscene` sidecar (schema `phoenix/system/phoenixdata.fruit`) to
    identify the asset and baked path.
 3. Take the JSON `Position`/`PivotPoint` values, pack each as
-   `struct.pack('<f', value)`, and search the `PHXS` tail.
+   `struct.pack('<f', value)`, and search the `PHX*` tail.
 4. The ten-float record starts there; the last three floats are `Scale`.
 5. To reproduce the older form, build the 40-byte `find` and the same with the
    new Scale; base64 both.

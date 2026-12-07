@@ -33,12 +33,24 @@ unsigned long long fnv1a64(const void* data, unsigned int len);
 unsigned char* find_bytes(const unsigned char* haystack, unsigned int haystack_len,
                           const unsigned char* needle, unsigned int needle_len);
 
-// Open dinput8_log.txt next to the given module, truncating any previous file.
+// Open dinput8_log.txt next to the given module, truncating any previous file,
+// and start the writer thread that drains the async log and dump queues.
 void log_open_next_to_module(HMODULE module);
 
-// Write one prebuilt buffer to the log under a spinlock, so threads do not
-// interleave partial lines.
+// Queue one prebuilt log line. A worker thread performs the disk write; callers
+// never block on it. The line is dropped if the queue is full.
 void write_log(const char* buf, DWORD len);
+
+// Queue a private copy of `data` for `path`. The worker creates the parent
+// directories and writes the file. Returns 0 if the copy could not be queued.
+int queue_file_write(const WCHAR* path, const unsigned char* data, unsigned int len);
+
+// Switch write_log to synchronous writes. Call on process termination only:
+// the writer thread is already dead and the queue lock may never be released.
+void log_begin_process_exit(void);
+
+// Wait for queued log lines and file writes, up to timeout_ms.
+void log_flush(DWORD timeout_ms);
 
 // Append a message plus CRLF as one log line.
 void log_line(const char* message);
