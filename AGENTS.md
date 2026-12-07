@@ -25,7 +25,7 @@ When making a code change and adding periodically running task ask yourself:
 As a rule of thumb **solutions that need to run every frame are too heavy**. Solutions that periodically call into operating system APIs incur context switch penalty and should met extreme scrutiny.
 
 This mod does 2 high level things 
-- modifying assets in RAM during level load using zstd hook. This has low real performance impact because work is done in dedicated loading screen.
+- modifying assets in RAM during level load using zstd hook. This is complicated - bulk of loading work happens during designated loading screens and fade to black transitions but assets continue to be streamed in the background. Thus zstd hook must say performant or it will introduce random lag spikes and stutters.
 - altering game aspect ratio and pillarboxing by hooking camera related functions. This has potential to add work every frame and is performance critical path.
 
 logging should be done in a way that does not cause stutter. For release build of our mod writing log should not block game threads and ideally should happen during initial game boot or shutdown (installing hooks, matching zstd hook rules for the first time). For debug build additional debug logs should keep low performance impact on best effort basis.
