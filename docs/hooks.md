@@ -102,12 +102,13 @@ failed allocation logs `hook: install failed, VirtualAlloc failed`.
 1. The aspect hooks are independent of the zstd hook; see `aspect_hooks.md`
    if the projection or border fix stops working.
 2. Run `python3 tests/test_signature.py zstd` for the default exe, or add
-   `--exe <path>` for another copy. It reads the signature from
-   `src/zstd_hook.cpp`, rebuilds the mapped image, and prints every match RVA.
-   CTest runs it as `zstd_signature` and skips when game data is absent.
+   `--exe <path>` for another copy. It reads `zstd_signature` from
+   `src/pattern_sites.h`, rebuilds the mapped image, and prints every match
+   RVA. CTest runs it as `zstd_signature` and skips when game data is absent.
 3. If there is no match, find the function at the old RVA (or through the
    wrapper call pattern below) and update `zstd_signature` in
-   `install_zstd_hook`. If there is more than one match, extend the signature.
+   `src/pattern_sites.h`. If there is more than one match, extend the
+   signature.
    Keep the signature inside the entry code and away from RIP-relative
    displacements, which move with the image layout.
 4. The old function can also be found through a caller that sets `rcx=src`,

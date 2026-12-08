@@ -114,6 +114,22 @@ endfunction()
 add_proxy_dll(dinput8 dinput8 0 "")
 add_proxy_dll(dinput8_debug dinput8_debug 1 "${SRC_DIR}/zstd_hook_debug.cpp")
 
+# Read-only diagnostic scanner. It shares only the signature catalog with the
+# DLL; its PE reader, matcher and report live under tools/scan.
+add_executable(rlr_scan
+  "${TOOLS_DIR}/scan/main.cpp"
+  "${TOOLS_DIR}/scan/scan.cpp"
+  "${TOOLS_DIR}/scan/pe_file.cpp"
+  "${TOOLS_DIR}/scan/patterns.cpp"
+  "${TOOLS_DIR}/scan/report.cpp")
+set_target_properties(rlr_scan PROPERTIES
+  RUNTIME_OUTPUT_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}/bin")
+target_include_directories(rlr_scan PRIVATE
+  "${SRC_DIR}" "${TOOLS_DIR}/scan" "${COMPAT_INCLUDE_DIR}")
+target_compile_definitions(rlr_scan PRIVATE APP_VERSION="${APP_VERSION}")
+target_link_libraries(rlr_scan PRIVATE bcrypt version shell32)
+link_mingw_runtime(rlr_scan)
+
 enable_testing()
 
 set(TEST_FIXTURE_DIR "${CMAKE_CURRENT_BINARY_DIR}/tests")
@@ -139,8 +155,21 @@ set_target_properties(test_safetyhook PROPERTIES
 target_include_directories(test_safetyhook PRIVATE "${SAFETYHOOK_DIR}")
 link_mingw_runtime(test_safetyhook)
 
+add_executable(test_scan
+  "${TESTS_DIR}/test_scan.cpp"
+  "${TOOLS_DIR}/scan/pe_file.cpp"
+  "${TOOLS_DIR}/scan/patterns.cpp"
+  "${TOOLS_DIR}/scan/report.cpp")
+set_target_properties(test_scan PROPERTIES
+  RUNTIME_OUTPUT_DIRECTORY "${TEST_FIXTURE_DIR}"
+  CROSSCOMPILING_EMULATOR wine)
+target_include_directories(test_scan PRIVATE "${TOOLS_DIR}/scan")
+target_compile_definitions(test_scan PRIVATE APP_VERSION="${APP_VERSION}")
+link_mingw_runtime(test_scan)
+
 add_test(NAME c_rule COMMAND test_c_rule WORKING_DIRECTORY "${TEST_FIXTURE_DIR}")
 add_test(NAME safetyhook COMMAND test_safetyhook WORKING_DIRECTORY "${TEST_FIXTURE_DIR}")
+add_test(NAME scan COMMAND test_scan WORKING_DIRECTORY "${TEST_FIXTURE_DIR}")
 add_test(NAME rule_synthetic
   COMMAND Python3::Interpreter "${TESTS_DIR}/test_rule_synthetic.py"
   WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}")

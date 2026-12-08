@@ -94,12 +94,12 @@ so a diagnostic block is never cut by the log's per-line limit.
 ## Updating for a new game build
 
 1. Run `python3 tests/test_signature.py aspect` (or `ctest -R aspect`). It
-   reads the patterns from `src/aspect_ratio_fix.cpp`, rebuilds the mapped
-   image, and requires one match per site. Without `./game_data` it prints
-   `SKIP`.
+   reads the patterns from `src/pattern_sites.h`, rebuilds the mapped image,
+   and requires one match per site. Without `./game_data` it prints `SKIP`.
 2. If a pattern no longer matches, locate the new site and update the pattern
-   in `src/aspect_ratio_fix.cpp`. Keep RIP-relative and call displacements as
-   `?` wildcards; the surrounding opcodes are the stable part.
+   in `src/pattern_sites.h`. Keep RIP-relative and call displacements as `?`
+   wildcards; the surrounding opcodes are the stable part. The scanner reads
+   the same header, so both see the change.
 3. Rebuild and check `aspect ratio fix: installed ok` in `dinput8_log.txt`.
 4. Confirm the projection at 32:9, the border behaviour, and shadows in game.
 

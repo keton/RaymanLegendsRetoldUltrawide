@@ -13,6 +13,7 @@
 // so its projection agrees with the widened render projection.
 #include "aspect_ratio_fix.h"
 #include "main.h"
+#include "pattern_sites.h"
 #include "utils.h"
 #include "Hooking.Patterns.h"
 #include <safetyhook.hpp>
@@ -123,24 +124,6 @@ static void bridge_game_camera(safetyhook::Context& ctx) {
     ctx.xmm2.f32[0] = screen;
 }
 
-// The projection site loads 1.0 into xmm1 and then divides by the tan result.
-// Context: vmovss xmm1,[1.0]; vdivss xmm2,xmm1,xmm0; vmulss xmm3,xmm2,[rsi+0x104].
-static const char projection_pattern[] =
-    "c5 fa 10 0d ? ? ? ? c5 f2 5e d0 c5 ea 59 9e 04 01 00 00";
-
-// The scale site multiplies by the tan result and divides by the aspect.
-static const char scale_pattern[] =
-    "c5 fa 59 ee c5 52 5e 8e 04 01 00 00";
-
-// Matches the cmp and the je at +4.
-static const char border_pattern[] =
-    "83 79 0c 00 74 4b 48 83 c1 0c e8 ? ? ? ? c5 fa 7e 46 20";
-
-// The game camera loads FOV and aspect, then calls the camera update. The
-// hook at +16 runs after both loads and before the call.
-static const char game_camera_pattern[] =
-    "c5 fa 10 8e bc 00 00 00 c5 fa 10 96 c0 00 00 00 c5 fa 11 7c 24 20 48 89 d9 c5 f8 28 de e8";
-
 static unsigned char* find_site(const char* pattern, unsigned int* matches) {
     hook::pattern match(game_image_base(), pattern);
     unsigned int count = (unsigned int)match.size();
@@ -209,8 +192,8 @@ static int install_aspect_hooks(void) {
     unsigned char* game_camera_match = find_site(game_camera_pattern, &gm);
     // Only adjust a site that matched; null + offset is non-null and would
     // read as an installed site in the log.
-    unsigned char* border = border_match ? border_match + 4 : 0;
-    unsigned char* game_camera = game_camera_match ? game_camera_match + 16 : 0;
+    unsigned char* border = border_match ? border_match + aspect_sites[2].hook_offset : 0;
+    unsigned char* game_camera = game_camera_match ? game_camera_match + aspect_sites[3].hook_offset : 0;
     if (pm != 1 || sm != 1 || bm != 1 || gm != 1) {
         log_aspect_result("aspect ratio fix: NOT installed", pm, sm, bm, gm, 0,
                           projection, scale, border, game_camera);

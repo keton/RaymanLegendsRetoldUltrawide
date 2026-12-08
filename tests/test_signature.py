@@ -13,14 +13,14 @@ from pathlib import Path
 
 from pe_image import DEFAULT_EXE, ROOT, find_matches, mapped_image, parse_pattern
 
-# kind -> (source file, pattern names). The regex reads the literals the C++
-# compiler sees, so the test cannot drift from what ships.
+# kind -> (source file, pattern names). Both the DLL and the scanner include
+# this header, so the test cannot drift from what ships.
 CHECKS = {
     "aspect": (
-        "src/aspect_ratio_fix.cpp",
+        "src/pattern_sites.h",
         ("projection_pattern", "scale_pattern", "border_pattern", "game_camera_pattern"),
     ),
-    "zstd": ("src/zstd_hook.cpp", ("zstd_signature",)),
+    "zstd": ("src/pattern_sites.h", ("zstd_signature",)),
 }
 
 

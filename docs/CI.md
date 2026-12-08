@@ -148,8 +148,8 @@ python3 tests/test_rules_semantic.py --assets ./game_assets
 
 The hook signature checks are local-only for the same reason. CTest runs
 `tests/test_signature.py` as `zstd_signature` and `aspect_signature`; it reads
-the patterns from `src/zstd_hook.cpp` and `src/aspect_ratio_fix.cpp`, rebuilds
-the game exe's mapped image, and requires exactly one match per pattern.
+the patterns from `src/pattern_sites.h`, rebuilds the game exe's mapped image,
+and requires exactly one match per pattern.
 Without `./game_data` it prints `SKIP` and exits 0:
 
 ```

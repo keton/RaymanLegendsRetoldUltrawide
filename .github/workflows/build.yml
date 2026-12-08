@@ -42,7 +42,7 @@ jobs:
       - name: Package
         run: |
           mkdir -p dist
-          cp bin/dinput8.dll bin/dinput8_debug.dll dist/
+          cp bin/dinput8.dll bin/dinput8_debug.dll bin/rlr_scan.exe dist/
           (cd dist && zip -r "RaymanLegendsRetoldUltrawideFix-${APP_VERSION}.zip" \
             dinput8.dll dinput8_debug.dll)
       - uses: actions/upload-artifact@v7
@@ -70,6 +70,7 @@ jobs:
           files: |
             dist/dinput8.dll
             dist/dinput8_debug.dll
+            dist/rlr_scan.exe
             dist/*.zip
           body: |
             # Rayman Legends Retold Ultrawide Fix ${{ github.ref_name }}.
@@ -83,4 +84,11 @@ jobs:
             ## Install
             
             Copy dinput8.dll next to the game .exe
+
+            ## Diagnostics
+
+            Copy `rlr_scan.exe` into the game folder, run it, and attach
+            `rlr_scan_report.txt` if the aspect fix does not apply. The report
+            contains only file metadata and short code excerpts, never the
+            game executable.
 

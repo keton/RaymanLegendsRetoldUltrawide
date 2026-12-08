@@ -8,6 +8,7 @@
 #include "zstd_hook_debug.h"
 #include "main.h"
 #include "aspect_ratio_fix.h"
+#include "pattern_sites.h"
 #include "utils.h"
 #include "Hooking.Patterns.h"
 #include "rules_baked.h"
@@ -208,12 +209,6 @@ static void log_zstd_hook_result(unsigned int matches, const unsigned char* targ
     *out++ = '\r'; *out++ = '\n';
     write_log(line, (DWORD)(out - line));
 }
-
-// Entry signature of the zstd wrapper: the 14-byte prologue followed by the
-// argument moves. The prologue alone matches hundreds of other functions.
-static const char zstd_signature[] =
-    "41 57 41 56 41 54 56 57 55 53 48 83 EC 40 "
-    "44 89 CD 4D 89 C7 89 D3 49 89 CE";
 
 // Find the wrapper by signature and hook its entry. The scan covers the
 // mapped game module, so no RVA is assumed.
