@@ -165,33 +165,40 @@ static void destroy_hooks(void) {
     delete g_game_camera_hook; g_game_camera_hook = 0;
 }
 
-// Log one line: the resolved RVAs on success, the search counts or the failed
-// stage on a skip.
-static void log_aspect_result(unsigned int pm, unsigned int sm, unsigned int bm,
-                              unsigned int gm, const unsigned char* projection,
-                              const unsigned char* scale, const unsigned char* border,
-                              const unsigned char* game_camera) {
-    char line[256]; char* out = line;
-    if (projection && scale && border && game_camera) {
-        out = append_str(out, "aspect: ok p=");
-        out = append_hex(out, (ULONGLONG)(projection - (const unsigned char*)game_image_base()));
-        out = append_str(out, " s=");
-        out = append_hex(out, (ULONGLONG)(scale - (const unsigned char*)game_image_base()));
-        out = append_str(out, " b=");
-        out = append_hex(out, (ULONGLONG)(border - (const unsigned char*)game_image_base()));
-        out = append_str(out, " g=");
-        out = append_hex(out, (ULONGLONG)(game_camera - (const unsigned char*)game_image_base()));
-    } else if (pm != 1 || sm != 1 || bm != 1 || gm != 1) {
-        out = append_str(out, "aspect: skipped (matches p="); out = append_dec(out, pm);
-        out = append_str(out, " s="); out = append_dec(out, sm);
-        out = append_str(out, " b="); out = append_dec(out, bm);
-        out = append_str(out, " g="); out = append_dec(out, gm);
-        *out++ = ')';
+// One line per hook: its installed RVA, or why it did not install. Each line is
+// its own write_log call: write_log cuts anything over LOG_LINE_MAX, so a block
+// of lines would lose the tail.
+static void log_hook_line(const char* name, unsigned int matches,
+                          const unsigned char* site, int installed) {
+    char line[96]; char* out = line;
+    out = append_str(out, name);
+    out = append_str(out, " hook");
+    if (matches == 1) {
+        out = append_str(out, installed ? " installed at " : ": pattern found at ");
+        out = append_hex(out, (ULONGLONG)(site - (const unsigned char*)game_image_base()));
+    } else if (matches == 0) {
+        out = append_str(out, " has failed to install: pattern not found");
     } else {
-        out = append_str(out, "aspect: skipped (hook creation failed)");
+        out = append_str(out, " has failed to install: pattern matched ");
+        out = append_dec(out, matches);
+        out = append_str(out, " times, expected 1");
     }
     *out++ = '\r'; *out++ = '\n';
     write_log(line, (DWORD)(out - line));
+}
+
+// The caller names the failing stage, since all four sites look the same by the
+// time a hook cannot be created or enabled.
+static void log_aspect_result(const char* header, unsigned int pm, unsigned int sm,
+                              unsigned int bm, unsigned int gm, int installed,
+                              const unsigned char* projection,
+                              const unsigned char* scale, const unsigned char* border,
+                              const unsigned char* game_camera) {
+    log_line(header);
+    log_hook_line("projection", pm, projection, installed);
+    log_hook_line("scale", sm, scale, installed);
+    log_hook_line("border", bm, border, installed);
+    log_hook_line("game camera", gm, game_camera, installed);
 }
 
 static int install_aspect_hooks(void) {
@@ -200,19 +207,23 @@ static int install_aspect_hooks(void) {
     unsigned char* scale = find_site(scale_pattern, &sm);
     unsigned char* border_match = find_site(border_pattern, &bm);
     unsigned char* game_camera_match = find_site(game_camera_pattern, &gm);
+    // Only adjust a site that matched; null + offset is non-null and would
+    // read as an installed site in the log.
+    unsigned char* border = border_match ? border_match + 4 : 0;
+    unsigned char* game_camera = game_camera_match ? game_camera_match + 16 : 0;
     if (pm != 1 || sm != 1 || bm != 1 || gm != 1) {
-        log_aspect_result(pm, sm, bm, gm, 0, 0, 0, 0);
+        log_aspect_result("aspect ratio fix: NOT installed", pm, sm, bm, gm, 0,
+                          projection, scale, border, game_camera);
         return 0;
     }
-    unsigned char* border = border_match + 4;
-    unsigned char* game_camera = game_camera_match + 16;
     g_projection_hook = make_hook(projection, scale_projection);
     g_scale_hook = make_hook(scale, scale_projection);
     g_border_hook = make_hook(border, force_border_jump);
     g_game_camera_hook = make_hook(game_camera, bridge_game_camera);
     if (!g_projection_hook || !g_scale_hook || !g_border_hook || !g_game_camera_hook) {
         destroy_hooks();
-        log_aspect_result(pm, sm, bm, gm, 0, 0, 0, 0);
+        log_aspect_result("aspect ratio fix: NOT installed: hook creation failed", pm, sm, bm, gm, 0,
+                          projection, scale, border, game_camera);
         return 0;
     }
     // Create all hooks disabled, then enable together so a failure cannot
@@ -220,10 +231,12 @@ static int install_aspect_hooks(void) {
     if (!enable_hook(g_projection_hook) || !enable_hook(g_scale_hook) ||
         !enable_hook(g_border_hook) || !enable_hook(g_game_camera_hook)) {
         destroy_hooks();
-        log_aspect_result(pm, sm, bm, gm, 0, 0, 0, 0);
+        log_aspect_result("aspect ratio fix: NOT installed: hook enable failed", pm, sm, bm, gm, 0,
+                          projection, scale, border, game_camera);
         return 0;
     }
-    log_aspect_result(pm, sm, bm, gm, projection, scale, border, game_camera);
+    log_aspect_result("aspect ratio fix: installed ok", pm, sm, bm, gm, 1,
+                      projection, scale, border, game_camera);
     return 1;
 }
 

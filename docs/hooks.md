@@ -177,8 +177,9 @@ The log is `dinput8_log.txt` next to the DLL and is truncated each run.
   its `page=<len>,<off>` gate or `ungated`), first match per rule, summary.
   Target is about 12 lines per run. The hook line is
   `hook: zstd ok rva=<hex>` or `hook: zstd SKIP (signature matches=N)`. The
-  aspect line is `aspect: ok p=<hex> s=<hex> b=<hex> g=<hex>`. If the
-  `DllMain` attempt fails, the retry logs its `aspect:` line during the first
+  aspect result is the `aspect ratio fix: installed ok` header followed by one
+  line per hook with its RVA, or `aspect ratio fix: NOT installed` and why. If
+  the `DllMain` attempt fails, the retry logs its aspect lines during the first
   zstd call instead. The shutdown summary also has
   `gate: passed N/M rules`; the debug build additionally lists each gated rule
   that matched no page in that run.

@@ -76,10 +76,20 @@ destroyed and the game runs unpatched.
 Log lines:
 
 ```
-aspect: ok p=<hex> s=<hex> b=<hex> g=<hex>
-aspect: skipped (matches p=<n> s=<n> b=<n> g=<n>)
-aspect: skipped (hook creation failed)
+aspect ratio fix: installed ok
+projection hook installed at <hex>
+scale hook installed at <hex>
+border hook installed at <hex>
+game camera hook installed at <hex>
 ```
+
+On failure the header is `aspect ratio fix: NOT installed` and each site
+reports its state: `pattern found at <hex>`, or `has failed to install:
+pattern not found` / `has failed to install: pattern matched <n> times,
+expected 1`. When all patterns matched the header names the failed stage,
+`aspect ratio fix: NOT installed: hook creation failed` or `... hook enable
+failed`, and the sites stay `pattern found`. Every line is written on its own,
+so a diagnostic block is never cut by the log's per-line limit.
 
 ## Updating for a new game build
 
@@ -90,8 +100,7 @@ aspect: skipped (hook creation failed)
 2. If a pattern no longer matches, locate the new site and update the pattern
    in `src/aspect_ratio_fix.cpp`. Keep RIP-relative and call displacements as
    `?` wildcards; the surrounding opcodes are the stable part.
-3. Rebuild and check `aspect: ok p=... s=... b=... g=...` in
-   `dinput8_log.txt`.
+3. Rebuild and check `aspect ratio fix: installed ok` in `dinput8_log.txt`.
 4. Confirm the projection at 32:9, the border behaviour, and shadows in game.
 
 ## SafetyHook source
