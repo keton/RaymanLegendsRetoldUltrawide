@@ -10,7 +10,7 @@ start with `../docs/rule_workflow.md`.
 
 ## Current rules
 
-Two different symptoms need two different enum changes:
+Three different symptoms need three different enum changes:
 
 - **Too big, correct shape.** The onboarding prompt widgets use
   `AspectRatio_Width`, so their size follows the screen width (about 2x too
@@ -19,6 +19,11 @@ Two different symptoms need two different enum changes:
   `AspectRatio_None` are scaled independently on X and Y, so glyphs and button
   icons stretch at wide aspects. They change `None` to `Smallest`, which uses
   the smaller axis (height at 16:9 and wider) and leaves the height unchanged.
+- **Full-screen overlay leaves the sides.** The loading fade images use
+  `AspectRatio_Smallest`, so at wide aspects the 16:9 quad is height-scaled and
+  the sides stay uncovered. They change `Smallest` to `None`, which stretches
+  the oversized white quad to the full screen. At 16:9 both enums scale the
+  same, so the fade is unchanged there.
 
 The lums wallet, shop prompt, end-level score numbers, and end-level prompt
 list are in this second group. The end-level prompt list lives in a

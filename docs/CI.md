@@ -167,10 +167,12 @@ The workflow needs `contents: write` for the release job; it uses the default
 
 ## Current rule choice
 
-Two enum changes cover two symptoms:
+Three enum changes cover three symptoms:
 
 - the onboarding prompt rules change `AspectRatio` from `Width` to `Height`;
-- the HUD, lums, shop, and end-level prompt rules change `None` to `Smallest`.
+- the HUD, lums, shop, and end-level prompt rules change `None` to `Smallest`;
+- the loading fade rules change `Smallest` to `None` so the fade covers the
+  whole wide screen.
 
 All rules leave `Scale` at 1.0; the earlier static 0.5 scale workaround is no
 longer installed. See `patches/README.md` and `rule_workflow.md`.

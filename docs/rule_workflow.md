@@ -277,8 +277,9 @@ leave Scale unchanged. The earlier 40-byte form at values offsets `0x5ee`,
 - `ImageWidgetInstance` and `LabelWidgetInstance` class-specific tails,
   non-empty `Effects`, and the `ColorType` AnyValue payload are not modeled.
 - The installed rules use `AspectRatio_Height` for the 2x-size onboarding
-  fix and `AspectRatio_Smallest` for the stretched HUD/prompt fix. Play-test
-  after regenerating on a game update.
+  fix, `AspectRatio_Smallest` for the stretched HUD/prompt fix, and
+  `AspectRatio_None` for the full-screen loading fades so they stretch over the
+  whole wide screen. Play-test after regenerating on a game update.
 - A `GroupTemplate` widget is exposed only when the source JSON has the
   matching `Groups` entry; the baked tail alone is not walked.
 - The full verifier is `tools/verify_phoenix.py`; run it after any tool change.

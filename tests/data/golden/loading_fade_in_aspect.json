@@ -1,0 +1,12 @@
+{
+  "rule": "loading_fade_in_aspect",
+  "asset": "steambot/baked/phoenix/assets/b2e2da1a-61ae-40c8-9b2f-f1bd85ea9b2f.pnxgamedata",
+  "chunk": 0,
+  "page": {
+    "size": 45531,
+    "sha256": "dd167e4b0ed96060ee88cace8cd0137d4a28529dbefbefd37de4daba18693958"
+  },
+  "hits": 1,
+  "offset": 43639,
+  "patched_sha256": "fe188e5b21b035f31ac643c3477d3cee35b16786c2405f0fbb0d2e5f98b26bce"
+}
