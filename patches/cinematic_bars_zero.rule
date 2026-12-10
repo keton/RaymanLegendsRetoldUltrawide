@@ -1,0 +1,6 @@
+# sequence utility graph [Bar Size % (0-1)]
+# compound default 0.125 -> 0.0 (no cinematic black bars)
+# page: len=4963 off=2829
+find=aQMDAQAAPskD
+replace=aQMDAAAAAMkD
+page=4963,2829

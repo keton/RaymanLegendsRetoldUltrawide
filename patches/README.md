@@ -30,6 +30,28 @@ list are in this second group. The end-level prompt list lives in a
 `GroupTemplate`, not in the root widget array; `phoenix_graph.py list` prints
 such widgets with a `[group]` prefix and `rule`/`patch` accept them.
 
+- **Prerendered cutscenes keep their cinematic letterbox.** The fullscreen webm
+  sequence graph is `steambot/ui/graphs/ui_fullscreen_webmsequenceplayer.muigraph`.
+  Its root `UI:CustomRectSimple` node stores a float3 scale of `1,1,0`; the
+  movie is fitted inside a 16:9 canvas and the cinematic frame is about
+  `2.03:1`, so black bars remain above and below. `cinematic_webm_zoom.rule`
+  changes both scale components to `2.03 / (16/9) = 1.141875`, which makes the
+  active frame fill the screen height and leaves the side bars. The rule is a
+  same-size patch on the graph's single decompressed page (`page=2599,2269`).
+  It is intended for 21:9 and 32:9; on a 16:9 screen the cinematic sides are
+  cropped. Some sequences also use
+  `steambot/ui/graphs/ui_screen_sequenceutils.muigraph`, whose compound default
+  `Bar Size % (0-1)` is `0.125`; that draws the black cinematic border overlay
+  over the movie. `cinematic_bars_zero.rule` changes the default to `0.0`
+  (`page=4963,2829`) so the scaled movie is visible behind where the border
+  used to be. Sequences that feed their own bar size keep it. Regenerate the
+  zoom value after measuring a different active aspect:
+
+  ```
+  python3 tools/cinematic_zoom.py --active-aspect 2.03
+  python3 tools/generate_golden_metadata.py --assets ./game_assets
+  ```
+
 The onboarding rules target the onboarding asset's second decompressed page:
 `page=62319` at offsets 57294, 57572, and 57841.
 

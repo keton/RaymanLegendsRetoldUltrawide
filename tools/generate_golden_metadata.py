@@ -64,9 +64,9 @@ def main() -> int:
         print(f"error: no .rule files in {rules_dir}", file=sys.stderr)
         return 2
 
-    asset_paths = sorted(assets.rglob("*.pnxgamedata"))
+    asset_paths = sorted(assets.rglob("*.pnxgamedata")) + sorted(assets.rglob("*.muigraph"))
     if not asset_paths:
-        print(f"error: no .pnxgamedata under {assets}", file=sys.stderr)
+        print(f"error: no .pnxgamedata or .muigraph under {assets}", file=sys.stderr)
         return 2
 
     rules = {}

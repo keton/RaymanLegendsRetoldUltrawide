@@ -147,6 +147,9 @@ add_test(NAME rule_synthetic
 add_test(NAME phoenix_synthetic
   COMMAND Python3::Interpreter "${TESTS_DIR}/test_phoenix_synthetic.py"
   WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}")
+add_test(NAME bv2_synthetic
+  COMMAND Python3::Interpreter "${TESTS_DIR}/test_bv2_synthetic.py"
+  WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}")
 add_test(NAME group_widgets
   COMMAND Python3::Interpreter "${TESTS_DIR}/test_group_widgets.py"
   WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}")

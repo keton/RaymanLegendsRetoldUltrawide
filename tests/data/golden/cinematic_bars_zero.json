@@ -1,0 +1,12 @@
+{
+  "rule": "cinematic_bars_zero",
+  "asset": "steambot/ui/graphs/ui_screen_sequenceutils.muigraph",
+  "chunk": 0,
+  "page": {
+    "size": 4963,
+    "sha256": "f37a1520edb30c9fb5b532c665a281dbe4953dd419429aebc6bbc9914cc63f9e"
+  },
+  "hits": 1,
+  "offset": 2829,
+  "patched_sha256": "9966076a09ad12ee03f7163eea1e80e3eaf4d4b899965bd4034c3d172687a994"
+}

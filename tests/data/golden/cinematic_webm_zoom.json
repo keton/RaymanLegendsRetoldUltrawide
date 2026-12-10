@@ -1,0 +1,12 @@
+{
+  "rule": "cinematic_webm_zoom",
+  "asset": "steambot/ui/graphs/ui_fullscreen_webmsequenceplayer.muigraph",
+  "chunk": 0,
+  "page": {
+    "size": 2599,
+    "sha256": "52135ff886ddcbd1ead0b5d1bb3ffb34446b0be08ec599d7740b0bbc0ee8f78c"
+  },
+  "hits": 1,
+  "offset": 2269,
+  "patched_sha256": "10f428a14737cc0f0a4e00bb12c5b4dd310a701246f93376b7b5e0130e303031"
+}
