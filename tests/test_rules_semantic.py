@@ -3,9 +3,11 @@
 
 The golden runner proves a rule still matches the retail asset page. This test
 proves the bytes it changes belong to the named widget and field: it reads the
-``# <widget> [<class>]`` and ``# aspect_ratio: <old> -> <new>`` header, applies
-the rule to the full asset, reloads it, and requires the parsed widget to change
-exactly that way. Rules without an aspect header are skipped.
+``# <widget> [<class>]`` header plus either
+``# aspect_ratio: <old> -> <new>`` or
+``# scale: [<old>] -> [<new>]``, applies the rule to the full asset, reloads it,
+and requires the parsed widget to change exactly that way. Rules with neither
+field header are skipped.
 
 Without ./game_assets this skips, so public CI needs no game data.
 """
@@ -22,7 +24,7 @@ TOOLS = ROOT / "tools"
 sys.path.insert(0, str(TOOLS))
 
 from phoenix import ASPECT_RATIO, Asset, enum_name  # noqa: E402
-from phoenix.schema import OFF_ASPECT  # noqa: E402
+from phoenix.schema import OFF_ASPECT, OFF_SCALE  # noqa: E402
 from rule_format import parse_rule  # noqa: E402
 
 PAGE_SIZE = 65536
@@ -31,8 +33,17 @@ DEFAULT_RULES = ROOT / "patches"
 DEFAULT_METADATA = TESTS / "data" / "golden"
 
 
+def _parse_scale_vector(text: str):
+    parts = [float(part) for part in text.strip().strip("[]").split(",") if part.strip()]
+    if len(parts) == 1:
+        parts *= 3
+    if len(parts) != 3:
+        raise ValueError(f"scale vector needs one or three values: {text!r}")
+    return tuple(parts)
+
+
 def parse_header(text: str):
-    """Return (widget, class_name, (old, new)) from a generated rule header."""
+    """Return (widget, class_name, aspect, scale) from a generated rule header."""
     lines = [line.lstrip("# ").strip() for line in text.splitlines() if line.startswith("#")]
     if not lines:
         raise ValueError("no comment header")
@@ -40,11 +51,15 @@ def parse_header(text: str):
     widget, _, rest = first.partition(" [")
     class_name = rest.rstrip("]")
     aspect = None
+    scale = None
     for line in lines:
         if line.startswith("aspect_ratio:"):
             old, new = (part.strip() for part in line.split(":", 1)[1].split("->"))
             aspect = (old, new)
-    return widget, class_name, aspect
+        elif line.startswith("scale:"):
+            old, new = (part.strip() for part in line.split(":", 1)[1].split("->"))
+            scale = (_parse_scale_vector(old), _parse_scale_vector(new))
+    return widget, class_name, aspect, scale
 
 
 def asset_path(assets: Path, metadata: dict) -> Path:
@@ -85,20 +100,16 @@ def main() -> int:
             continue
         metadata = json.loads(meta_path.read_text(encoding="utf-8"))
         try:
-            widget_name, class_name, aspect = parse_header(rule_path.read_text(encoding="utf-8"))
+            widget_name, class_name, aspect, scale = parse_header(
+                rule_path.read_text(encoding="utf-8")
+            )
         except ValueError as error:
             print(f"FAIL: {name}: {error}", file=sys.stderr)
             failures += 1
             continue
-        if aspect is None:
-            print(f"  {name}: no aspect_ratio header, skipped")
+        if aspect is None and scale is None:
+            print(f"  {name}: no aspect_ratio or scale header, skipped")
             continue
-        old_name, new_name = aspect
-        if old_name not in ASPECT_RATIO or new_name not in ASPECT_RATIO:
-            print(f"FAIL: {name}: unknown aspect {old_name} -> {new_name}", file=sys.stderr)
-            failures += 1
-            continue
-        old, new = ASPECT_RATIO[old_name], ASPECT_RATIO[new_name]
 
         path = asset_path(assets, metadata)
         if not path.is_file():
@@ -127,32 +138,74 @@ def main() -> int:
             )
             failures += 1
             continue
-        if enum_name(ASPECT_RATIO, widget.aspect_ratio) != old_name:
-            print(
-                f"FAIL: {name}: {widget_name} aspect is "
-                f"{enum_name(ASPECT_RATIO, widget.aspect_ratio)}, expected {old_name}",
-                file=sys.stderr,
-            )
-            failures += 1
-            continue
 
-        index = widget.values_offset + OFF_ASPECT - widget.record_offset
-        if len(find) != index + 4:
-            print(f"FAIL: {name}: anchor does not end at AspectRatio", file=sys.stderr)
-            failures += 1
-            continue
-        if find[:index] != replace[:index] or find[index + 4 :] != replace[index + 4 :]:
-            print(f"FAIL: {name}: replace changes bytes outside AspectRatio", file=sys.stderr)
-            failures += 1
-            continue
-        if struct.unpack_from("<I", find, index)[0] != old:
-            print(f"FAIL: {name}: find does not hold {old_name}", file=sys.stderr)
-            failures += 1
-            continue
-        if struct.unpack_from("<I", replace, index)[0] != new:
-            print(f"FAIL: {name}: replace does not hold {new_name}", file=sys.stderr)
-            failures += 1
-            continue
+        if aspect is not None:
+            old_name, new_name = aspect
+            if old_name not in ASPECT_RATIO or new_name not in ASPECT_RATIO:
+                print(f"FAIL: {name}: unknown aspect {old_name} -> {new_name}", file=sys.stderr)
+                failures += 1
+                continue
+            old, new = ASPECT_RATIO[old_name], ASPECT_RATIO[new_name]
+            if enum_name(ASPECT_RATIO, widget.aspect_ratio) != old_name:
+                print(
+                    f"FAIL: {name}: {widget_name} aspect is "
+                    f"{enum_name(ASPECT_RATIO, widget.aspect_ratio)}, expected {old_name}",
+                    file=sys.stderr,
+                )
+                failures += 1
+                continue
+            field_name = "aspect"
+            field_label = f"{old_name} -> {new_name}"
+            index = widget.values_offset + OFF_ASPECT - widget.record_offset
+            allowed_bytes = 4
+            if len(find) != index + 4:
+                print(f"FAIL: {name}: anchor does not end at AspectRatio", file=sys.stderr)
+                failures += 1
+                continue
+            if find[:index] != replace[:index] or find[index + 4 :] != replace[index + 4 :]:
+                print(f"FAIL: {name}: replace changes bytes outside AspectRatio", file=sys.stderr)
+                failures += 1
+                continue
+            if struct.unpack_from("<I", find, index)[0] != old:
+                print(f"FAIL: {name}: find does not hold {old_name}", file=sys.stderr)
+                failures += 1
+                continue
+            if struct.unpack_from("<I", replace, index)[0] != new:
+                print(f"FAIL: {name}: replace does not hold {new_name}", file=sys.stderr)
+                failures += 1
+                continue
+        else:
+            old_vec, new_vec = scale
+            if any(abs(a - b) > 1e-6 for a, b in zip(widget.scale, old_vec)):
+                print(
+                    f"FAIL: {name}: {widget_name} scale is {widget.scale}, expected {list(old_vec)}",
+                    file=sys.stderr,
+                )
+                failures += 1
+                continue
+            field_name = "scale"
+            field_label = f"{list(old_vec)} -> {list(new_vec)}"
+            index = widget.values_offset + OFF_SCALE - widget.record_offset
+            allowed_bytes = 12
+            anchor_end = widget.values_offset + OFF_ASPECT + 4 - widget.record_offset
+            if len(find) != anchor_end:
+                print(f"FAIL: {name}: anchor does not end at AspectRatio", file=sys.stderr)
+                failures += 1
+                continue
+            if find[:index] != replace[:index] or find[index + 12 :] != replace[index + 12 :]:
+                print(f"FAIL: {name}: replace changes bytes outside Scale", file=sys.stderr)
+                failures += 1
+                continue
+            find_vec = struct.unpack_from("<3f", find, index)
+            replace_vec = struct.unpack_from("<3f", replace, index)
+            if any(abs(a - b) > 1e-6 for a, b in zip(find_vec, old_vec)):
+                print(f"FAIL: {name}: find does not hold scale {list(old_vec)}", file=sys.stderr)
+                failures += 1
+                continue
+            if any(abs(a - b) > 1e-6 for a, b in zip(replace_vec, new_vec)):
+                print(f"FAIL: {name}: replace does not hold scale {list(new_vec)}", file=sys.stderr)
+                failures += 1
+                continue
 
         patched = data[:absolute] + replace + data[absolute + len(find) :]
         with tempfile.TemporaryDirectory() as temp:
@@ -160,27 +213,42 @@ def main() -> int:
             out.write_bytes(patched)
             edited = Asset.load(out)
         try:
-            got = enum_name(ASPECT_RATIO, edited.widget(widget_name).aspect_ratio)
+            edited_widget = edited.widget(widget_name)
         except KeyError:
-            got = None
-        if got != new_name:
-            print(f"FAIL: {name}: patched {widget_name} aspect is {got}, expected {new_name}", file=sys.stderr)
+            edited_widget = None
+        if edited_widget is None:
+            print(f"FAIL: {name}: patched asset lost {widget_name}", file=sys.stderr)
             failures += 1
             continue
+        if field_name == "aspect":
+            got = enum_name(ASPECT_RATIO, edited_widget.aspect_ratio)
+            if got != new_name:
+                print(f"FAIL: {name}: patched {widget_name} aspect is {got}, expected {new_name}", file=sys.stderr)
+                failures += 1
+                continue
+        else:
+            if any(abs(a - b) > 1e-6 for a, b in zip(edited_widget.scale, new_vec)):
+                print(
+                    f"FAIL: {name}: patched {widget_name} scale is {edited_widget.scale}, "
+                    f"expected {list(new_vec)}",
+                    file=sys.stderr,
+                )
+                failures += 1
+                continue
 
         start = int(metadata["chunk"]) * PAGE_SIZE
         size = int(metadata["page"]["size"])
         page = data[start : start + size]
         patched_page = patched[start : start + size]
         changed = [i for i, (a, b) in enumerate(zip(page, patched_page)) if a != b]
-        allowed = {page_off + index + offset for offset in range(4)}
+        allowed = {page_off + index + offset for offset in range(allowed_bytes)}
         if not changed or not set(changed) <= allowed:
-            print(f"FAIL: {name}: page changed outside the aspect field: {changed[:8]}", file=sys.stderr)
+            print(f"FAIL: {name}: page changed outside the {field_name} field: {changed[:8]}", file=sys.stderr)
             failures += 1
             continue
 
         checked += 1
-        print(f"  {name}: {widget_name} {old_name} -> {new_name}")
+        print(f"  {name}: {widget_name} {field_label}")
 
     if failures:
         print(f"FAILED: {failures} rule(s)", file=sys.stderr)

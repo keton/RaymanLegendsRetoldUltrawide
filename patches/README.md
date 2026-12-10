@@ -10,11 +10,19 @@ start with `../docs/rule_workflow.md`.
 
 ## Current rules
 
-Three different symptoms need three different enum changes:
+Four different situations need different edits:
 
-- **Too big, correct shape.** The onboarding prompt widgets use
-  `AspectRatio_Width`, so their size follows the screen width (about 2x too
-  large at 32:9). They change `Width` to `Height`.
+- **Too big, correct shape.** The `OnboardingMove` and
+  `OnboardingMurphyHalfJoycon` prompts use `AspectRatio_Width`, so their size
+  follows the screen width (about 2x too large at 32:9). They change `Width`
+  to `Height`.
+- **Generic button prompt: keep the aspect ratio.** The shared
+  `OnboardingGenericPrompt` container must keep `AspectRatio_Width`; changing
+  it to `Height` moved the prompt's bounding box and broke the dragon boss
+  sequence transition. It keeps the aspect ratio and is scaled to `0.5` on X/Y
+  instead. The trigger geometry stays put; only the visible prompt shrinks.
+  See [`docs/sequence_breaks.md`](../docs/sequence_breaks.md) for the
+  diagnosis and the untested child-scaling theory.
 - **Correct size, stretched shape.** HUD widgets and prompt groups with
   `AspectRatio_None` are scaled independently on X and Y, so glyphs and button
   icons stretch at wide aspects. They change `None` to `Smallest`, which uses
@@ -53,7 +61,8 @@ such widgets with a `[group]` prefix and `rule`/`patch` accept them.
   ```
 
 The onboarding rules target the onboarding asset's second decompressed page:
-`page=62319` at offsets 57294, 57572, and 57841.
+`page=62319` at offsets 57294 (generic scale), 57572 (move), and 57841
+(Murphy).
 
 Every shipped rule also has `tests/data/golden/<name>.json`. That metadata
 names the real asset page and the expected hit/offset and page hash. Generate
@@ -64,7 +73,7 @@ golden test fails if a rule lacks metadata or a rule does not match its page.
 
 ```
 # OnboardingGenericPrompt [ContainerWidgetInstance]
-# aspect_ratio: Width -> Height
+# scale: [1.0, 1.0, 1.0] -> [0.5, 0.5, 1.0]
 # page: len=62319 off=57294
 find=<base64 of the bytes to find>
 replace=<base64 of the bytes to write>
