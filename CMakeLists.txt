@@ -77,6 +77,8 @@ set(PROXY_SOURCES
   "${SRC_DIR}/utils.cpp"
   "${SRC_DIR}/zstd_hook.cpp"
   "${SRC_DIR}/aspect_ratio_fix.cpp"
+  "${SRC_DIR}/cinematic_watch.cpp"
+  "${SRC_DIR}/movie_hook.cpp"
   "${SAFETYHOOK_SRC}"
   "${ZYDIS_SRC}"
   "${HOOKING_PATTERNS_SRC}")
@@ -121,7 +123,7 @@ file(WRITE "${TEST_FIXTURE_DIR}/page.json" "TOKEN\r\nTOKEN\r\n")
 
 add_executable(test_c_rule
   "${TESTS_DIR}/test_c_rule.cpp" "${SRC_DIR}/zstd_hook.cpp" "${SRC_DIR}/utils.cpp"
-  "${SRC_DIR}/zstd_hook_debug.cpp" "${RULES_HEADER}" "${HOOKING_PATTERNS_SRC}")
+  "${SRC_DIR}/cinematic_watch.cpp" "${SRC_DIR}/zstd_hook_debug.cpp" "${RULES_HEADER}" "${HOOKING_PATTERNS_SRC}")
 set_target_properties(test_c_rule PROPERTIES
   RUNTIME_OUTPUT_DIRECTORY "${TEST_FIXTURE_DIR}"
   CROSSCOMPILING_EMULATOR wine)
@@ -164,4 +166,7 @@ add_test(NAME zstd_signature
   WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}")
 add_test(NAME aspect_signature
   COMMAND Python3::Interpreter "${TESTS_DIR}/test_signature.py" aspect
+  WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}")
+add_test(NAME movie_signature
+  COMMAND Python3::Interpreter "${TESTS_DIR}/test_signature.py" movie
   WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}")

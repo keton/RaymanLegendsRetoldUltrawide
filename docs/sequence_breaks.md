@@ -74,23 +74,52 @@ visible prompt shrinks. The move and Murphy prompts keep their separate
 This was bug-free and looked correct in one test. One successful run is not a
 full playthrough; keep watching other prompt and sequence situations.
 
+## Runtime escape hatches
+
+Two in-place switches exist for testing this transition without rebuilding:
+
+- **F9** flips the same forced-stock flag the cinematic detection uses:
+  forced 16:9 vs the ultrawide fix. Asset rules stay applied. F9 only acts
+  while the game window is focused.
+- **Boss cinematic auto-stock**: a hook on the movie-playback path switches to
+  stock when a movie from the stock set finishes playing (the boss intro,
+  `cin0060`; natural end or skip), and back to the user's display when a movie
+  from the wide set starts (the boss outro, `cin0070`), so the outro plays
+  wide. The overworld assets (the subhub lums counter and the hub level) also
+  clear the forced aspect. Loading screens deliberately do not: they also run
+  mid-level. It logs
+  `movie: playing ...` and `aspect fix: stock aspect forced at playback end:
+  ...`. Metadata buffering during level load intentionally does not trigger
+  it. See
+  [`aspect_hooks.md`](aspect_hooks.md#boss-cinematic-auto-stock).
+
+If the stock aspect is active from the end of the boss intro movie and the sequence
+completes, the break is aspect-driven. If the black screen still happens with
+stock aspect from the intro onward, the remaining `.rule` edits (already-applied
+asset patches) are the cause. See
+[`aspect_hooks.md`](aspect_hooks.md#boss-cinematic-auto-stock).
+
 ## Diagnostic procedure
 
 When a level transition, cinematic, or “wrong sequence” bug appears:
 
 1. Reproduce without skipping and record the exact stage.
-2. Remove all `.rule` files and confirm the mod is the cause. The aspect hooks
+2. Press F9 at the failing transition to disable the aspect hooks in place
+   (see [`aspect_hooks.md`](aspect_hooks.md#runtime-toggle-f9)). If stock
+   projection lets the sequence proceed, the cause is an aspect-driven
+   geometry/layout interaction; the asset rules stay active either way.
+3. Remove all `.rule` files and confirm the mod is the cause. The aspect hooks
    and zstd hook may remain active.
-3. Bisect in this order:
+4. Bisect in this order:
    - onboarding/prompt rules first (`onboarding_generic_scale`,
      `onboarding_move_aspect`, `onboarding_murphy_aspect`);
    - loading fade rules;
    - cinematic rules;
    - HUD, shop, and end-level rules.
-4. Build only the subset under test. `cmake --build --preset linux-mingw` is
+5. Build only the subset under test. `cmake --build --preset linux-mingw` is
    enough; skip `ctest` when removing rules, because the golden test expects a
    metadata file per rule.
-5. Check `dinput8_log.txt`: `rules: N baked` identifies the build and the
+6. Check `dinput8_log.txt`: `rules: N baked` identifies the build and the
    `match:` lines show which rules were actually applied.
 
 Diagnostic builds are cheap; a boss replay is not. Prefer a save close to the

@@ -35,6 +35,11 @@ The string/float classification is contextual. A plain integer whose low bits
 look like a string reference is reported as `string`; use the raw bytes and
 the surrounding records when the meaning matters.
 
+Kept for now but not used by the CLI or the tests: `make_patch` and
+`validate_patch` (`tools/bv2/patch.py`), `Layout.record_at`, and the
+`PAGE_SIZE` constant in `tools/bv2/layout.py`. They stay as library surface;
+delete them when nothing has called them after the next format change.
+
 ## CLI
 
 ```sh

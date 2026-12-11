@@ -14,6 +14,7 @@
 #include "aspect_ratio_fix.h"
 #include "main.h"
 #include "utils.h"
+#include "cinematic_watch.h"
 #include "Hooking.Patterns.h"
 #include <safetyhook.hpp>
 #include <atomic>
@@ -96,12 +97,59 @@ static float screen_aspect(void) {
     return g_screen_aspect.load(std::memory_order_relaxed);
 }
 
+// F9 toggles the aspect fix. A low-level keyboard hook is used instead of
+// polling GetAsyncKeyState so the game threads do no per-frame key work; the
+// hook runs on its own message-pumping thread. The hook sees F9 from every
+// application, so it only acts while the game window is foreground. Only the
+// hook thread touches g_f9_down, which debounces auto-repeat.
+static int g_f9_down;
+
+static LRESULT CALLBACK toggle_keyboard_proc(int code, WPARAM wparam, LPARAM lparam) {
+    if (code == HC_ACTION && wparam == WM_KEYUP) {
+        if (((const KBDLLHOOKSTRUCT*)lparam)->vkCode == VK_F9) g_f9_down = 0;
+    } else if (code == HC_ACTION && wparam == WM_KEYDOWN && !g_f9_down) {
+        if (((const KBDLLHOOKSTRUCT*)lparam)->vkCode == VK_F9) {
+            g_f9_down = 1;
+            // Ignore F9 in other applications; the cache is 0 until the game
+            // renders, so F9 does nothing before the game window exists.
+            if (GetForegroundWindow() != g_game_window.load(std::memory_order_relaxed))
+                return CallNextHookEx(0, code, wparam, lparam);
+            // F9 flips the same flag the cinematic detection uses.
+            int stock = cinematic_toggle_stock();
+            log_line(stock
+                ? "aspect fix: forced 16:9 by F9"
+                : "aspect fix: ultrawide by F9");
+        }
+    }
+    return CallNextHookEx(0, code, wparam, lparam);
+}
+
+static DWORD WINAPI toggle_thread(void*) {
+    HHOOK hook = SetWindowsHookExW(WH_KEYBOARD_LL, toggle_keyboard_proc, 0, 0);
+    if (!hook) {
+        log_line("aspect fix: F9 toggle not installed: keyboard hook failed");
+        return 0;
+    }
+    MSG msg;
+    while (GetMessageW(&msg, 0, 0, 0) > 0) { }
+    return 0;
+}
+
+void start_aspect_toggle_hotkey(void) {
+    static int started;
+    if (__atomic_exchange_n(&started, 1, __ATOMIC_ACQ_REL)) return;
+    if (!CreateThread(0, 0, toggle_thread, 0, 0, 0))
+        log_line("aspect fix: F9 toggle thread failed to start");
+}
+
 // [this+0x104] is the display aspect ratio. The engine already called tanf()
 // on the horizontal FOV, so xmm0 is the value that must be scaled.
 // 9/16 converts the aspect to the 16:9 reference the projection expects.
 // Skip cameras whose aspect is not the window's; those are shadow, light,
 // UI, or reflection cameras with their own projection.
 static void scale_projection(safetyhook::Context& ctx) {
+    cinematic_frame_tick();
+    if (g_cinematic_stock_aspect.load(std::memory_order_relaxed)) return;
     float aspect = *(const float*)(ctx.rsi + 0x104);
     if (!aspect_matches_screen(aspect, screen_aspect())) return;
     ctx.xmm0.f32[0] = aspect_reference_tan(ctx.xmm0.f32[0], aspect);
@@ -109,6 +157,7 @@ static void scale_projection(safetyhook::Context& ctx) {
 
 // The border site is a conditional jump that must always be taken.
 static void force_border_jump(safetyhook::Context& ctx) {
+    if (g_cinematic_stock_aspect.load(std::memory_order_relaxed)) return;
     ctx.rflags |= 0x40;
 }
 
@@ -117,6 +166,7 @@ static void force_border_jump(safetyhook::Context& ctx) {
 // read that camera; move a 16:9 game camera to the window aspect so it
 // matches the render camera the player sees.
 static void bridge_game_camera(safetyhook::Context& ctx) {
+    if (g_cinematic_stock_aspect.load(std::memory_order_relaxed)) return;
     float aspect = ctx.xmm2.f32[0];
     float screen = screen_aspect();
     if (!game_camera_needs_screen_aspect(aspect, screen)) return;

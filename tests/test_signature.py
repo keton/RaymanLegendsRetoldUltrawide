@@ -21,6 +21,8 @@ CHECKS = {
         ("projection_pattern", "scale_pattern", "border_pattern", "game_camera_pattern"),
     ),
     "zstd": ("src/zstd_hook.cpp", ("zstd_signature",)),
+    "movie": ("src/movie_hook.cpp",
+              ("movie_site0", "movie_site1", "movie_site2", "movie_site3")),
 }
 
 

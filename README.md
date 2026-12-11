@@ -21,6 +21,16 @@ The mod checks the game executable when it loads, so a future game update may ne
 
 The release zip also contains `dinput8_debug.dll`. You do not need it for normal play; it is for troubleshooting and development.
 
+## Wide-screen behavior
+
+- **F9** toggles the wide-screen fix on and off while the game window is
+  focused. It switches between the mod's wide aspect and the game's original
+  aspect. F9 pressed in another application does nothing.
+- One boss sequence needs the game's original aspect to keep playing correctly.
+  The mod switches to it for that level and back when you leave.
+- Fullscreen cutscenes are scaled to fill the screen height. On a 16:9 screen
+  that crops a little from the sides.
+
 ## If something does not work
 
 - The game looks unchanged: check that `dinput8.dll` is directly in the folder with `RaymanLegendsRetold_steam.exe`, not in a subfolder.
