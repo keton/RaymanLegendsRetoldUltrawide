@@ -59,18 +59,115 @@ view, so the two projections then match.
 SafetyHook copies and relocates the replaced instructions, including
 RIP-relative operands, so no hand-written trampoline or code cave is needed.
 
+## Runtime toggle (F9)
+
+There is one aspect flag: forced stock (16:9) or the ultrawide fix. F9 flips
+that same flag the cinematic detection uses, and the four hooks read it every
+camera update, so the switch is immediate. Asset rules are unaffected. The
+keyboard hook sees every application, so it only acts while the game window is
+foreground; F9 elsewhere is ignored.
+
+```
+aspect fix: forced 16:9 by F9
+aspect fix: ultrawide by F9
+```
+
+The initial state is ultrawide (no forced stock). Because F9 is the same state
+the detection writes, a later cinematic boundary still applies normally.
+
+## Boss cinematic auto-stock
+
+The dragon boss level ("Breathing Fire", map `tnt9`) has a sequence break that
+appears to depend on the widened projection; see
+[`sequence_breaks.md`](sequence_breaks.md). Two independent movie sets control
+the forced stock state:
+
+```c
+// Movies that force stock (16:9) aspect when their playback ends.
+static const CinematicMarker k_stock_movies[] = {
+    { "cin0060", "tnt9 boss intro" },   // Breathing Fire: Grundermord intro
+};
+
+// Movies that return to the user's display when their playback starts.
+static const CinematicMarker k_wide_movies[] = {
+    { "cin0070", "tnt9 boss outro" },   // Breathing Fire: Grundermord outro
+};
+```
+
+When a stock movie finishes, the game switches to stock. When a wide movie
+starts, it returns to the user's display immediately, so the movie itself plays
+wide. The forced state persists until one of those events or an overworld
+asset. To add another level, add one row to either set.
+
+Playback end is detected by the movie lookup heartbeat: the UI movie nodes
+resolve their path every update frame while the player is alive. A 250 ms pause
+in that heartbeat means playback ended, was skipped (holding B), or the player
+went away. The cinematic itself plays in ultrawide; the switch happens when it
+finishes.
+
+### Overworld restore
+
+The forced stock state is also cleared when an overworld asset page
+decompresses:
+
+| page | asset |
+|---:|---|
+| 12474 | `PHW_HUD_LumsCounterSubhub`, the subhub lums wallet (shared by all kingdoms) |
+| 14706 | `hub_01_tnt_teensiesintrouble.levelshub` (internal id `Hub_01_TNT_TeensiesInTrouble`, fallback) |
+
+Loading fades deliberately do not clear it: they also run mid-level, and a
+mid-level fade must not cancel a forced aspect. So exiting a boss level
+mid-fight returns the overworld to the user's display through the overworld
+asset.
+
+### Movie path hook
+
+Webm pages are stored raw in the `.sdfdata` archives (verified by byte-for-byte
+hits across the movie file), so the zstd hook never sees the video. The UI movie
+nodes (`UI:WebmMovie`, `UI:WebmMovieAtFrame`, the HDR variants, and the
+fullscreen sequence-player graphs) resolve their path and call one shared webm
+lookup wrapper just before playback:
+
+```
+mov rcx,<movie path>
+mov rdx,<out>
+vzeroupper          ; hook here: rcx is the path
+call <shared wrapper>
+```
+
+The wrapper lives in `.srdata` and is not plaintext when hooks install, so the
+four `.data1` call sites are hooked instead:
+
+```
+4c 8d 7c 24 20 48 89 c1 4c 89 fa c5 f8 77 e8 ? ? ? ? 48 89 c3 48 8b 44 24 58
+4c 8d 74 24 20 48 89 d9 4c 89 f2 c5 f8 77 e8 ? ? ? ? 48 89 c3 48 8b 44 24 58
+48 8d 5c 24 20 48 89 f9 48 89 da c5 f8 77 e8 ? ? ? ? 48 89 c7 48 8b 44 24 58
+4c 8d 74 24 20 4c 89 f2 c5 f8 77 e8 ? ? ? ? 48 89 c7 48 8b 44 24 58
+```
+
+Every distinct movie path is logged once, and `movie: lookups <n>` is written at
+shutdown:
+
+```
+movie: playing steambot/baked/art/cinematics/cin0060_.../render/...webm
+aspect fix: stock aspect forced at playback end: tnt9 boss intro
+...
+movie: playing steambot/baked/art/cinematics/cin0070_.../render/...webm
+aspect fix: wide aspect at playback start: tnt9 boss outro
+```
+
 ## Installation
 
-`ensure_aspect_hooks` runs in `DllMain` right after the zstd hook, and is
-retried on the first zstd decompression. The vendored SafetyHook patches code
-under a vectored-exception trap instead of suspending threads, so the first
-attempt is safe under the loader lock; the retry only covers a packer that
-decrypts or copies the code after `DllMain`. The zstd signature scan
-immediately before it has already faulted the image pages in, so the four
-pattern passes reuse those pages.
+`ensure_aspect_hooks` and `ensure_movie_hook` run in `DllMain` right after the
+zstd hook, and are retried on the first zstd decompression. The vendored
+SafetyHook patches code under a vectored-exception trap instead of suspending
+threads, so the first attempt is safe under the loader lock; the retry only
+covers a packer that decrypts or copies the code after `DllMain`. The zstd
+signature scan immediately before them has already faulted the image pages in,
+so the pattern passes reuse those pages.
 
-The four hooks are created disabled. If all patterns matched and every hook
-was created, they are enabled together; on any failure the partial set is
+The four aspect hooks are created disabled. If all patterns matched and every
+hook was created, they are enabled together; on any failure the partial set is
 destroyed and the game runs unpatched.
 
 Log lines:
@@ -93,15 +190,18 @@ so a diagnostic block is never cut by the log's per-line limit.
 
 ## Updating for a new game build
 
-1. Run `python3 tests/test_signature.py aspect` (or `ctest -R aspect`). It
-   reads the patterns from `src/aspect_ratio_fix.cpp`, rebuilds the mapped
-   image, and requires one match per site. Without `./game_data` it prints
-   `SKIP`.
+1. Run `python3 tests/test_signature.py aspect` and
+   `python3 tests/test_signature.py movie` (or `ctest -R signature`). They read
+   the patterns from `src/aspect_ratio_fix.cpp` and `src/movie_hook.cpp`,
+   rebuild the mapped image, and require one match per site. Without
+   `./game_data` they print `SKIP`.
 2. If a pattern no longer matches, locate the new site and update the pattern
-   in `src/aspect_ratio_fix.cpp`. Keep RIP-relative and call displacements as
+   in the source that uses it. Keep RIP-relative and call displacements as
    `?` wildcards; the surrounding opcodes are the stable part.
-3. Rebuild and check `aspect ratio fix: installed ok` in `dinput8_log.txt`.
-4. Confirm the projection at 32:9, the border behaviour, and shadows in game.
+3. Rebuild and check `aspect ratio fix: installed ok` and
+   `movie hook [<n>] installed at <hex>` in `dinput8_log.txt`.
+4. Confirm the projection at 32:9, the border behaviour, shadows, and that the
+   boss intro / outro log lines appear when those cinematics play.
 
 ## SafetyHook source
 
@@ -127,3 +227,14 @@ in the mingw `libstdc++.a`, which the linker reports as a duplicate section.
 - The fix targets 16:9 and wider. Narrower aspects are not converted.
 - The border hook assumes the matched `je` is the only branch that needs
   forcing; the 20-byte pattern keeps it anchored to the right comparison.
+- The movie hook depends on the movie node's register setup (`rcx` = resolved
+  path) and on the movie path containing `cin0060`/`cin0070`. A new build or a
+  changed cinematic layout stops the match; nothing is misapplied, the level
+  just keeps the wide aspect.
+- Playback end is a 250 ms heartbeat gap, not an engine callback: a pause or a
+  hitch longer than that during a cinematic would end it early. The engine
+  resolves the path every update frame, so the margin is large in practice.
+- The overworld gates only fire when the asset page actually decompresses. An
+  asset the engine keeps cached across a level load cannot clear the forced
+  state; the subhub lums counter and the hub levelshub are both gated as
+  independent chances.

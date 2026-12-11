@@ -8,6 +8,8 @@
 #include "zstd_hook_debug.h"
 #include "main.h"
 #include "aspect_ratio_fix.h"
+#include "movie_hook.h"
+#include "cinematic_watch.h"
 #include "utils.h"
 #include "Hooking.Patterns.h"
 #include "rules_baked.h"
@@ -104,6 +106,7 @@ static int rule_page_matches(const ByteRule* rule, const unsigned char* page, un
 // observation hooks. The page hash is computed lazily, only on a real match.
 unsigned int apply_rules(unsigned char* page, unsigned int len) {
     load_rules();
+    cinematic_note_level_page(page, len);
 #if DEBUG_BUILD
     zstd_hook_observe_page_begin(page, len);
 #endif
@@ -151,6 +154,7 @@ typedef long long (__stdcall *zstd_decompress_fn)(void*, unsigned int, void*, un
 static long long __stdcall zstd_hook(void* src, unsigned int src_size, void* dst, unsigned int dst_size,
                                      void* zstd_arg1, void* zstd_arg2, void* zstd_arg3) {
     ensure_aspect_hooks();
+    ensure_movie_hook();
     long long result = ((zstd_decompress_fn)g_zstd_trampoline)(src, src_size, dst, dst_size, zstd_arg1, zstd_arg2, zstd_arg3);
 #if DEBUG_BUILD
     zstd_hook_debug_log_first_page_sizes(result, dst_size, dst);
@@ -237,6 +241,8 @@ void report_shutdown(void) {
     out = append_str(out, "/"); out = append_dec(out, g_rule_count); out = append_str(out, " rules");
     *out++ = '\r'; *out++ = '\n';
     write_log(line, (DWORD)(out - line));
+
+    cinematic_report();
 
     int gated_rules = 0, passed_rules = 0;
     for (int i = 0; i < g_rule_count; i++) {

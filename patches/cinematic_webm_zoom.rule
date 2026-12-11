@@ -1,0 +1,7 @@
+# fullscreen webm cutscene [UI:CustomRectSimple]
+# root scale 1,1,0 -> 1.141875,1.141875,0
+# active cinematic aspect 2.030000; zoom = aspect / (16/9)
+# page: len=2599 off=2269
+find=LQcpBgMAAIA/AwAAgD8ADA==
+replace=LQcpBgP2KJI/A/Yokj8ADA==
+page=2599,2269

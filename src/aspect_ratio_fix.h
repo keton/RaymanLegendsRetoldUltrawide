@@ -29,3 +29,8 @@ static inline int game_camera_needs_screen_aspect(float aspect, float screen) {
 // from DllMain and retried from the zstd hook for a packer that decrypts code
 // late.
 void ensure_aspect_hooks(void);
+
+// Start the F9 toggle thread. While disabled the four hooks pass the engine's
+// values through unchanged (stock aspect); rules injected by the zstd hook stay
+// applied.
+void start_aspect_toggle_hotkey(void);

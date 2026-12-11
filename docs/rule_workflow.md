@@ -97,8 +97,9 @@ encodings, and all enum tables (including `AspectRatio`, `AnchorPoint`, and
 repeated here.
 
 The generated anchor starts at `record_offset` and ends after AspectRatio; for
-the onboarding container widgets that is 90 bytes (25-byte object header plus
-the 65-byte value prefix).
+the move/Murphy onboarding container widgets that is 90 bytes (25-byte object
+header plus the 65-byte value prefix). The generic onboarding scale rule ends
+after Scale instead, so its anchor is shorter.
 
 After AspectRatio the record contains variable nested objects. Use the
 `alpha_offset`, `visible_offset`, and similar fields from `dump` rather than
@@ -113,7 +114,7 @@ record or the generated rule, which anchors on the widget GUID.
 ```bash
 python3 "$TOOLS/phoenix_graph.py" patch "$ASSET" \
   --widget OnboardingGenericPrompt \
-  --aspect-ratio Height \
+  --scale 0.5 0.5 1 \
   -o /tmp/test.pnxgamedata
 
 python3 "$TOOLS/phoenix_graph.py" list /tmp/test.pnxgamedata
@@ -123,6 +124,10 @@ python3 "$TOOLS/phoenix_graph.py" roundtrip "$ASSET"
 `patch` supports `--scale`, `--aspect-ratio`, `--anchor-point`,
 `--x-repositioning`, `--y-repositioning`, `--width-resizing`,
 `--height-resizing`, `--alpha-tint`, and `--visible`.
+
+The shipped generic-prompt rule uses scale, not an aspect change; changing that
+container's aspect ratio broke the dragon boss sequence. See
+[`sequence_breaks.md`](sequence_breaks.md).
 
 For a page-level test, the absolute offset inside the full SDPX container is:
 
@@ -147,13 +152,13 @@ boundary; such a rule could never match one decompressed page.
 ```bash
 python3 "$TOOLS/phoenix_graph.py" rule "$ASSET" \
   --widget OnboardingGenericPrompt \
-  --aspect-ratio Height \
-  -o "./patches/onboarding_generic_aspect.rule"
+  --scale 0.5 0.5 1 \
+  -o "./patches/onboarding_generic_scale.rule"
 ```
 
 The generated anchor covers the widget ObjectID, class CRC, bit count, presence
-mask, transform, and layout enums through AspectRatio. It is unique in the asset
-and same-length. `rule` rejects non-unique anchors, edits that do not change
+mask, transform, and layout enums through Scale. It is unique in the asset and
+same-length. `rule` rejects non-unique anchors, edits that do not change
 the anchor, and anchors that cross a page boundary. It also emits
 `page=<length>,<offset>`: the decompressed page containing the record and the
 offset of the anchor inside it. The loader uses that gate to skip pages without
@@ -251,8 +256,8 @@ rg -l 'OnboardingGenericPrompt' assets
 phoenix_graph.py list <asset>
   -> OnboardingGenericPrompt [ContainerWidgetInstance] aspect=Width scale=[1,1,1]
 
-phoenix_graph.py rule <asset> --widget OnboardingGenericPrompt --aspect-ratio Height
-  -> 90-byte record anchor
+phoenix_graph.py rule <asset> --widget OnboardingGenericPrompt --scale 0.5 0.5 1
+  -> record anchor through Scale
      record_offset = 1493 (tail+0x5d5)
      absolute SDPX offset 0x1DFCE
      page-2 offset 0xDFCE (page 2 starts at absolute 0x10000)
@@ -263,9 +268,11 @@ The older 40-byte transform rules start at values_offset instead:
   page-2 offset 0xDFE7
 ```
 
-The installed three onboarding rules use the 90-byte form at record offsets
-`0x5d5`, `0x6eb`, and `0x7f8`. They change AspectRatio from Width to Height and
-leave Scale unchanged. The earlier 40-byte form at values offsets `0x5ee`,
+The installed onboarding rules: the generic prompt uses the record form at
+`0x5d5` and changes Scale to `[0.5, 0.5, 1]`; the move and Murphy prompts use
+the 90-byte form at `0x6eb` and `0x7f8` and change AspectRatio from Width to
+Height. The generic prompt keeps `AspectRatio_Width` because changing it broke
+the dragon-boss sequence. The earlier 40-byte form at values offsets `0x5ee`,
 `0x704`, and `0x811` changed Scale.
 
 ## Limits to keep in mind
@@ -276,8 +283,9 @@ leave Scale unchanged. The earlier 40-byte form at values offsets `0x5ee`,
   game update.
 - `ImageWidgetInstance` and `LabelWidgetInstance` class-specific tails,
   non-empty `Effects`, and the `ColorType` AnyValue payload are not modeled.
-- The installed rules use `AspectRatio_Height` for the 2x-size onboarding
-  fix, `AspectRatio_Smallest` for the stretched HUD/prompt fix, and
+- The installed rules use Scale `0.5` for the generic onboarding button
+  prompt, `AspectRatio_Height` for the move/Murphy onboarding prompts,
+  `AspectRatio_Smallest` for the stretched HUD/prompt fix, and
   `AspectRatio_None` for the full-screen loading fades so they stretch over the
   whole wide screen. Play-test after regenerating on a game update.
 - A `GroupTemplate` widget is exposed only when the source JSON has the

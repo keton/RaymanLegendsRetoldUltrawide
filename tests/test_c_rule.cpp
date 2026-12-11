@@ -3,12 +3,14 @@
 #include "../src/zstd_hook_debug.h"
 #include "../src/main.h"
 #include "../src/aspect_ratio_fix.h"
+#include "../src/cinematic_watch.h"
 #include <string.h>
 
 // zstd_hook.cpp owns the rule engine but also references the hook stack. Stub
-// those two symbols so this test does not link SafetyHook or Zydis.
+// those symbols so this test does not link SafetyHook or Zydis.
 char* game_image_base(void) { return 0; }
 void ensure_aspect_hooks(void) { }
+void ensure_movie_hook(void) { }
 
 // Literal ASCII search over a page, the same primitive the proxy uses.
 static int contains_text(const unsigned char* page, unsigned int len, const char* text) {
@@ -161,6 +163,54 @@ int main(void) {
     out = append_str(out, "page="); out = append_hex(out, expected_hash); *out = 0;
     log_flush(5000);
     if (!log_contains(expected)) return 19;
+
+    // Movie playback decides the boss aspect when playback ends: intro ->
+    // stock, outro -> user display, other movies leave it alone.
+    const char* boss_intro = "steambot/baked/art/cinematics/cin0060_grundemordbossintro/render/x.webm";
+    const char* boss_outro = "steambot/baked/art/cinematics/cin0070_grundermordbossoutro/render/x.webm";
+    const char* other_movie = "steambot/baked/art/cinematics/cin0020_bluedragonintro/render/x.webm";
+    if (cinematic_path_action(boss_intro) != 1) return 25;
+    if (cinematic_path_action(boss_outro) != -1) return 26;
+    if (cinematic_path_action(other_movie) != 0) return 27;
+
+    g_cinematic_stock_aspect.store(0);
+    note_movie_path(boss_intro);
+    note_movie_path(boss_intro);
+    if (g_cinematic_stock_aspect.load() != 0) return 31;  // only after end
+    Sleep(300);
+    cinematic_frame_tick();
+    if (g_cinematic_stock_aspect.load() != 1) return 32;
+
+    // F9 flips the same flag the detection sets.
+    if (cinematic_toggle_stock() != 0) return 33;
+    if (g_cinematic_stock_aspect.load() != 0) return 34;
+    if (cinematic_toggle_stock() != 1) return 35;
+
+    // The outro returns to the user's display as soon as it starts.
+    g_cinematic_stock_aspect.store(1);
+    note_movie_path(boss_outro);
+    if (g_cinematic_stock_aspect.load() != 0) return 37;
+    // Its playback end must not re-force anything.
+    note_movie_path(boss_outro);
+    Sleep(300);
+    cinematic_frame_tick();
+    if (g_cinematic_stock_aspect.load() != 0) return 38;
+
+    // The subhub lums counter page is the overworld trigger.
+    g_cinematic_stock_aspect.store(1);
+    unsigned char* gate = (unsigned char*)VirtualAlloc(0, 12474, 0x3000, PAGE_READWRITE);
+    if (!gate) return 39;
+    memset(gate, 0, 12474);
+    memcpy(gate + 11908,
+           "\x70\x6b\x45\x4b\x55\x92\xd5\x4d\x82\xfd\xfa\xd2\x3c\x74\x30\x94", 16);
+    cinematic_note_level_page(gate, 12474);
+    if (g_cinematic_stock_aspect.load() != 0) return 40;
+    // Wrong page length must not clear.
+    g_cinematic_stock_aspect.store(1);
+    cinematic_note_level_page(gate, 12473);
+    if (g_cinematic_stock_aspect.load() != 1) return 41;
+    VirtualFree(gate, 0, 0x8000);
+    g_cinematic_stock_aspect.store(0);
 
     // Process termination: the writer is gone and its queue lock may be held,
     // so the line must reach the file without flushing the queue.

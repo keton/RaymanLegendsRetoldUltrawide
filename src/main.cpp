@@ -9,6 +9,7 @@
 #include "utils.h"
 #include "zstd_hook.h"
 #include "aspect_ratio_fix.h"
+#include "movie_hook.h"
 
 #ifndef DEBUG_BUILD
 #define DEBUG_BUILD 0
@@ -79,6 +80,8 @@ BOOL __stdcall DllMain(HINSTANCE self, DWORD reason, LPVOID reserved) {
     log_line(g_banner);
     install_zstd_hook(self);
     ensure_aspect_hooks();
+    ensure_movie_hook();
+    start_aspect_toggle_hotkey();
     load_rules();
     return 1;
 }

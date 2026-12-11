@@ -524,18 +524,21 @@ AspectRatio  = 0x5ee + 61 = 0x62b, absolute 0x1e024
 Scale        = 0x5ee + 28 = 0x60a
 ```
 
-The generated 90-byte rule anchor starts at `recordOffset` (absolute 0x1dfce)
-and ends after AspectRatio. The earlier 40-byte transform form started at
-`valuesOffset` (absolute 0x1dfe7) and covered Position through Scale. Subtract
-the decompressed page start (`0x10000` for page 2 of this asset) to get the page
-offset.
+The generated 90-byte aspect rule anchor starts at `recordOffset` (absolute
+0x1dfce) and ends after AspectRatio. The earlier 40-byte transform form started
+at `valuesOffset` (absolute 0x1dfe7) and covered Position through Scale.
+Subtract the decompressed page start (`0x10000` for page 2 of this asset) to
+get the page offset. The generic-prompt scale rule uses the record anchor
+through Scale, also starting at `recordOffset`.
 
 Changing `AspectRatio_Width` (2) to `AspectRatio_Smallest` (1) or
 `AspectRatio_Height` (3) writes one byte, `02 -> 01` or `02 -> 03`, and nothing
-else. The installed rules use this enum-level edit and leave Scale at 1.0; the
-earlier static 0.5 Scale workaround is no longer installed.
+else. The move and Murphy onboarding rules use this enum-level edit and leave
+Scale at 1.0. The generic button prompt intentionally uses the static 0.5 Scale
+edit instead: changing its AspectRatio moved its bounding box and broke the
+dragon-boss sequence. See [`sequence_breaks.md`](sequence_breaks.md).
 
-The library emits the same edit in place:
+The library emits the Scale edit in place:
 
 ```python
 import sys
@@ -544,7 +547,7 @@ sys.path.insert(0, "tools")
 from phoenix import Asset
 
 asset = Asset.load("dc816b5f-c424-4f05-a38f-489047fcc5c9.pnxgamedata")
-asset.patch("OnboardingGenericPrompt", aspect_ratio="Height")
+asset.patch("OnboardingGenericPrompt", scale=[0.5, 0.5, 1.0])
 asset.save("patched.pnxgamedata")
 ```
 

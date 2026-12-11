@@ -167,12 +167,16 @@ The workflow needs `contents: write` for the release job; it uses the default
 
 ## Current rule choice
 
-Three enum changes cover three symptoms:
+Four situations cover the current rules:
 
-- the onboarding prompt rules change `AspectRatio` from `Width` to `Height`;
+- the move/Murphy onboarding prompt rules change `AspectRatio` from `Width` to
+  `Height`;
+- the generic onboarding button prompt keeps `AspectRatio_Width` and changes
+  `Scale` to `[0.5, 0.5, 1.0]`; changing its aspect ratio moved the prompt's
+  bounding box and broke the dragon-boss sequence (see
+  [`sequence_breaks.md`](sequence_breaks.md));
 - the HUD, lums, shop, and end-level prompt rules change `None` to `Smallest`;
 - the loading fade rules change `Smallest` to `None` so the fade covers the
   whole wide screen.
 
-All rules leave `Scale` at 1.0; the earlier static 0.5 scale workaround is no
-longer installed. See `patches/README.md` and `rule_workflow.md`.
+See `patches/README.md`, `rule_workflow.md`, and `sequence_breaks.md`.
