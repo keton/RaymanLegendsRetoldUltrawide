@@ -31,6 +31,11 @@ The release zip also contains `dinput8_debug.dll`. You do not need it for normal
 - Fullscreen cutscenes are scaled to fill the screen height. On a 16:9 screen
   that crops a little from the sides.
 
+## Other changes
+
+- The Snowdrop and Ubisoft logo videos at the start of the boot loading screen
+  are skipped. The loading screen itself is unchanged.
+
 ## If something does not work
 
 - The game looks unchanged: check that `dinput8.dll` is directly in the folder with `RaymanLegendsRetold_steam.exe`, not in a subfolder.

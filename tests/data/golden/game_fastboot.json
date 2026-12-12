@@ -1,0 +1,12 @@
+{
+  "rule": "game_fastboot",
+  "asset": "steambot/ui/graphs/ui_loadingscreen_boot.muigraph",
+  "chunk": 0,
+  "page": {
+    "size": 7538,
+    "sha256": "aaea16cd16d06f88ab1a37c7c31bcca8345b514cb2218ebb16afead051c041c8"
+  },
+  "hits": 1,
+  "offset": 6173,
+  "patched_sha256": "29ff4a77ffab6cbdb40035c9483c8a3d39347bae98889928262cb058073657ee"
+}

@@ -1,0 +1,6 @@
+# force the game fast-boot path: BootFlowIndex false branch 0 -> 12
+# ui_loadingscreen_boot node 9085 native:Constant value ref 168 -> 272 (value 12)
+# page: len=7538 off=6173
+find=PRG9Cg==
+replace=PRE9EQ==
+page=7538,6173

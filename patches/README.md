@@ -10,7 +10,7 @@ start with `../docs/rule_workflow.md`.
 
 ## Current rules
 
-Four different situations need different edits:
+The rules cover a few different situations:
 
 - **Too big, correct shape.** The `OnboardingMove` and
   `OnboardingMurphyHalfJoycon` prompts use `AspectRatio_Width`, so their size
@@ -59,6 +59,15 @@ such widgets with a `[group]` prefix and `rule`/`patch` accept them.
   python3 tools/cinematic_zoom.py --active-aspect 2.03
   python3 tools/generate_golden_metadata.py --assets ./game_assets
   ```
+
+- **Boot logos are skipped.** `game_fastboot.rule` patches the boot loading
+  screen graph `steambot/ui/graphs/ui_loadingscreen_boot.muigraph`. It forces
+  the game's own fast-boot branch by changing the false input of the
+  `SB_FirstParty_GetFastBootRequested` selection from `0` to `12`, the stage
+  value the engine already uses for fast boot. The loading screen and its
+  spinner stay in place and the level-load wait is unchanged. See
+  [`docs/boot_flow.md`](../docs/boot_flow.md) for the graph evidence and the
+  exact value reference.
 
 The onboarding rules target the onboarding asset's second decompressed page:
 `page=62319` at offsets 57294 (generic scale), 57572 (move), and 57841

@@ -20,6 +20,10 @@ from bv2 import (  # noqa: E402
     PatchError,
     Rule,
     apply_patches,
+    object_properties,
+    parse_values,
+    plan_string_patch,
+    plan_token_patch,
     decode_inline_float_token,
     decode_low_tag_varint32,
     decode_varuint32,
@@ -43,18 +47,28 @@ def raw_float(value: float) -> bytes:
 
 
 def make_asset() -> bytes:
-    strings = ["test", "Bar Size"]
-    integers = [raw_float(1.0), raw_float(0.0), encode_low_tag_varint32(2)]
+    strings = [
+        "type",
+        "native:Constant",
+        "value",
+        "valueType",
+        "File Path",
+        "old",
+        "new",
+    ]
+    # One container value: [array_count=0, pair_count=3, keys, values].
+    tokens = [0, 3, 2, 18, 26, 14, 46, 38]
+    root_token = 15  # value reference 0
     out = bytearray(b"\xffBV2")
-    for value in (4, len(strings), 1, 0, len(integers), 0):
+    for value in (4, len(strings), 1, 0, len(tokens), root_token):
         out += encode_varuint32(value)
     for text in strings:
         out += encode_varuint32(len(text) << 1)
     for text in strings:
         out += text.encode("ascii") + b"\x00"
-    for record in integers:
-        out += record
-    out += encode_varuint32(18)
+    for token in tokens:
+        out += encode_low_tag_varint32(token)
+    out += encode_varuint32(0)  # container type token
     return bytes(out)
 
 
@@ -78,31 +92,42 @@ def main() -> int:
     data = make_asset()
     layout = Layout.parse_bytes(data, "<synthetic>")
     check(layout.version == 4, "version")
-    check(layout.strings == ["test", "Bar Size"], "strings")
-    check(layout.integer_count == 3, "integer count")
-    check(layout.integers[0].kind == "raw", "raw kind")
-    check(layout.integers[0].raw_f32 == 1.0, "raw float")
-    check(layout.integers[2].kind == "string", "string kind")
-    check(layout.integers[2].string == "test", "string value")
-    check(layout.descriptors[0].value == 18, "descriptor")
+    check(layout.strings[0] == "type", "strings")
+    check(layout.integer_count == 8, "integer count")
+    check(layout.descriptors[0].value == 0, "container type token")
 
-    anchor = layout.integers[0].encoding
-    replacement = raw_float(0.5)
-    patch = Patch.create(layout, anchor, replacement)
+    values = parse_values(layout)
+    check(len(values) == 1 and values[0].is_container, "value table")
+    properties = object_properties(layout, values[0])
+    check(properties.get("type") == 14, "node type token")
+    check(properties.get("value") == 46, "constant value token")
+
+    patch, changes = plan_string_patch(
+        layout, "native:Constant", "value", ["old"], "new"
+    )
+    check(len(changes) == 1, "string change")
     patched = apply_patches(layout, [patch])
     verify_patch(layout, patched, [patch])
     reparsed = Layout.parse_bytes(patched, "<patched>")
-    check(reparsed.integers[0].raw_f32 == 0.5, "patched float")
+    check(
+        object_properties(reparsed, parse_values(reparsed)[0])["value"] == 54,
+        "patched string token",
+    )
 
-    try:
-        Patch.create(layout, anchor, replacement + b"\x00")
-    except PatchError:
-        pass
-    else:
-        failures.append("size mismatch accepted")
+    token_patch, token_changes = plan_token_patch(layout, {5: 22}, min_size=8)
+    token_patched = apply_patches(layout, [token_patch])
+    verify_patch(layout, token_patched, [token_patch])
+    token_reparsed = Layout.parse_bytes(token_patched, "<token-patched>")
+    check(
+        len(token_changes) == 1
+        and token_reparsed.integers[5].value == 22,
+        "token patch",
+    )
 
+    anchor = layout.integers[0].encoding
+    replacement = encode_low_tag_varint32(1)
     try:
-        Patch.create(layout, b"\x00\x00", b"\x00\x00")
+        Patch.create(layout, anchor, replacement)
     except PatchError:
         pass
     else:

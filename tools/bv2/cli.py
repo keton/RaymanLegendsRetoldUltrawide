@@ -9,6 +9,13 @@ from pathlib import Path
 from .layout import BV2Error, Layout
 from .patch import Patch, PatchError, apply_patches, verify_patch
 from .rule import Rule
+from .values import (
+    object_properties,
+    parse_values,
+    plan_string_patch,
+    resolve_token,
+    scalar_floats,
+)
 
 
 def _parse_hex(value: str) -> bytes:
@@ -59,6 +66,37 @@ def cmd_find(args: argparse.Namespace) -> int:
     return 0 if offsets else 1
 
 
+def cmd_values(args: argparse.Namespace) -> int:
+    layout = _load(args.asset)
+    payload = []
+    for value in parse_values(layout):
+        item = {
+            "index": value.index,
+            "type": value.type,
+            "flag": value.flag,
+            "container": value.is_container,
+        }
+        if value.is_container:
+            item["array"] = [resolve_token(layout, token) for token in value.array_tokens()]
+            item["pairs"] = [
+                {"key": resolve_token(layout, key), "value": resolve_token(layout, token)}
+                for key, token in value.pairs()
+            ]
+        else:
+            item["tokens"] = [resolve_token(layout, token) for token in value.tokens]
+            floats = scalar_floats(layout, value)
+            if floats:
+                item["floats"] = list(floats)
+        if args.type:
+            properties = object_properties(layout, value)
+            kind = properties.get("type")
+            if kind is None or resolve_token(layout, kind) != args.type:
+                continue
+        payload.append(item)
+    print(json.dumps(payload, indent=2))
+    return 0
+
+
 def cmd_patch(args: argparse.Namespace) -> int:
     layout = _load(args.asset)
     find = _parse_hex(args.find)
@@ -72,6 +110,49 @@ def cmd_patch(args: argparse.Namespace) -> int:
     out = Path(args.out) if args.out else Path(args.asset + ".patched")
     out.write_bytes(patched)
     print(f"wrote {out} (offset {patch.offset})")
+    return 0
+
+
+def cmd_set_string(args: argparse.Namespace) -> int:
+    layout = _load(args.asset)
+    try:
+        patch, changes = plan_string_patch(
+            layout, args.type, args.key, args.from_, args.to
+        )
+        patched = apply_patches(layout, [patch])
+        verify_patch(layout, patched, [patch])
+        reparsed = Layout.parse_bytes(patched, layout.path + " (patched)")
+        for change in changes:
+            token = reparsed.integers[change.token_index].value
+            if resolve_token(reparsed, token) != args.to:
+                raise PatchError(f"patched token {change.token_index} does not read back")
+    except (BV2Error, PatchError, ValueError) as error:
+        raise SystemExit(f"patch rejected: {error}") from error
+    if args.out:
+        Path(args.out).write_bytes(patched)
+        print(f"wrote {args.out}")
+    if args.rule:
+        name = args.name or Path(args.rule).stem
+        comments = args.comment or [
+            f"{args.type}.{args.key}: {', '.join(args.from_)} -> {args.to!r}",
+            f"page: len={layout.page_len} off={patch.offset}",
+        ]
+        Rule(
+            name=name,
+            find=patch.find,
+            replace=patch.replace,
+            page_len=layout.page_len,
+            offset=patch.offset,
+            comments=comments,
+        ).write(args.rule)
+        print(f"wrote {args.rule} (page={layout.page_len}, offset {patch.offset})")
+    summary = {
+        "find": patch.find.hex(" "),
+        "replace": patch.replace.hex(" "),
+        "offset": patch.offset,
+        "changes": [dataclasses.asdict(change) for change in changes],
+    }
+    print(json.dumps(summary, indent=2))
     return 0
 
 
@@ -109,6 +190,25 @@ def main(argv: list[str] | None = None) -> int:
     layout.add_argument("--records", action="store_true")
     layout.set_defaults(func=cmd_layout)
 
+    values = sub.add_parser("values", help="print the decoded value table")
+    values.add_argument("asset")
+    values.add_argument("--type", help="only values whose type property matches")
+    values.set_defaults(func=cmd_values)
+
+    set_string = sub.add_parser(
+        "set-string", help="patch string-valued properties and emit a .rule"
+    )
+    set_string.add_argument("asset")
+    set_string.add_argument("--type", default="native:Constant")
+    set_string.add_argument("--key", default="value")
+    set_string.add_argument("--from", dest="from_", action="append", required=True)
+    set_string.add_argument("--to", required=True)
+    set_string.add_argument("--out")
+    set_string.add_argument("--rule")
+    set_string.add_argument("--name")
+    set_string.add_argument("--comment", action="append")
+    set_string.set_defaults(func=cmd_set_string)
+
     find = sub.add_parser("find", help="find a byte or ASCII string")
     find.add_argument("asset")
     find.add_argument("--hex")
@@ -134,6 +234,8 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
     if args.command == "find" and bool(args.hex) == bool(args.string):
         parser.error("find: pass exactly one of --hex or --string")
+    if args.command == "set-string" and not (args.out or args.rule):
+        parser.error("set-string: pass --out and/or --rule")
     try:
         return args.func(args)
     except BrokenPipeError:
