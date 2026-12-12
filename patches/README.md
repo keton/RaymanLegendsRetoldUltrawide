@@ -38,6 +38,18 @@ list are in this second group. The end-level prompt list lives in a
 `GroupTemplate`, not in the root widget array; `phoenix_graph.py list` prints
 such widgets with a `[group]` prefix and `rule`/`patch` accept them.
 
+- **Reward popup backdrop leaves the right side.** The shared reward popup
+  backdrop in `PHW_Popup_CommonVisual` is authored 350 units left of the
+  screen centre. At 32:9 that stops its right edge before the window edge and
+  exposes the grey background during the intro tween. Two rules set the
+  square backdrop's `Position` and the circle backdrop's
+  `PositionTween.EndPosition` back to `0` on X, so the backdrop stays centred
+  and covers the window. Both rules target `PHW_Popup_CommonVisual`, which is
+  shared by the reward popups. The tint quad inside the shared
+  `PHW_Generic_BG_Screen` is still about 0.8% narrower than the window at
+  32:9, leaving a bright stripe at the right edge; `popup_tint_width.rule`
+  widens `ColorBackground` by 1.7% so the tint reaches the edge.
+
 - **Prerendered cutscenes keep their cinematic letterbox.** The fullscreen webm
   sequence graph is `steambot/ui/graphs/ui_fullscreen_webmsequenceplayer.muigraph`.
   Its root `UI:CustomRectSimple` node stores a float3 scale of `1,1,0`; the

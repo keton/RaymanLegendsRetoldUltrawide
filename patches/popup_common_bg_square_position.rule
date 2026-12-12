@@ -1,0 +1,8 @@
+# BG_Square [ContainerWidgetInstance]
+# position: [-350.0, 0.0, 0.0] -> [0.0, 0.0, 0.0]
+# The square reward/popup backdrop was offset 350 units left, so its right
+# edge stopped short of the 32:9 screen and exposed the grey backdrop.
+# page: len=15045 off=8925
+find=H3////4AAK/DAAAAAAAAAAAAAAAAAA==
+replace=H3////4AAAAAAAAAAAAAAAAAAAAAAA==
+page=15045,8925

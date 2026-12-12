@@ -1,0 +1,8 @@
+# BG_Circle [ContainerWidgetInstance]
+# position_tween.end_position: [-350.0, 0.0, 0.0] -> [0.0, 0.0, 0.0]
+# The circular reward/popup backdrop tweened 350 units left after the intro,
+# exposing the grey backdrop on the right at 32:9.
+# page: len=15045 off=9332
+find=YAIMCGN1c88OewASAACvwwAAAAAAAAAA
+replace=YAIMCGN1c88OewASAAAAAAAAAAAAAAAA
+page=15045,9332
