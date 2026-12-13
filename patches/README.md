@@ -38,6 +38,13 @@ list are in this second group. The end-level prompt list lives in a
 `GroupTemplate`, not in the root widget array; `phoenix_graph.py list` prints
 such widgets with a `[group]` prefix and `rule`/`patch` accept them.
 
+The Kung Foot Evo prematch menu (`PHS_Menu_KF_Prematch`) is the same case: its
+title, button list, fake start-match line, and exit prompt were all
+`AspectRatio_None`, so every glyph stretched at 32:9. Four
+`kungfoot_prematch_*_aspect.rule` files change them to `Smallest`. The
+screen-transition and border utilities keep `None` because they are full-screen
+overlays.
+
 - **Reward popup backdrop leaves the right side.** The shared reward popup
   backdrop in `PHW_Popup_CommonVisual` is authored 350 units left of the
   screen centre. At 32:9 that stops its right edge before the window edge and

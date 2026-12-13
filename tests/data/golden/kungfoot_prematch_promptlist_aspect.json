@@ -1,0 +1,12 @@
+{
+  "rule": "kungfoot_prematch_promptlist_aspect",
+  "asset": "steambot/baked/phoenix/assets/8dc3330c-1926-48c7-817f-2244a3becd6e.pnxgamedata",
+  "chunk": 4,
+  "page": {
+    "size": 22675,
+    "sha256": "ddd995ebf766b652cf660b624faed6bf4c20cdad1383a5b110b29904d2ff4ea0"
+  },
+  "hits": 1,
+  "offset": 10019,
+  "patched_sha256": "80090ea921a497001d31e289e6e3437ffbd567e8061f3f482127f83649fdf40a"
+}
