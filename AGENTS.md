@@ -48,3 +48,6 @@ Avoid scanning all windows on desktop. Scan for all windows per process till you
 * all technical information that has to be written down belongs in `docs/`
 * do not hard code paths to folders external to this repo. Assume that this project has to build in docker container without any extra files and without game related assets. Python scripts should always ask for a path if they need anything outside this folder. Build scripts may be defaulted to `./game_data` and `./game_assets` but this is allowed only for final golden test that is executed locally on developer machine. The project should build and most tests should run in clean environment that does not have a copy of the game.
 * this project supports 32:9 and 21:9 aspect ratios as primary target. Should work on 16:9. But non ultrawide resolution support like 16:10 or 4:3 do not make sense and is out of scope. Our mod is an opt in - user install it to solve lack of 21:9 and wider support.
+* `./game_assets` and `./game_data` are symlinks. Standard search tools (`rg`, `fd`, `find`, `grep`) skip symlinks by default and will falsely report that `./game_assets` is empty or missing.
+  * Always include a trailing slash (`./game_assets/`) or pass the follow-symlinks flag (`rg -L`, `fd -L`, `find -L`).
+  * Never assume assets are missing unless `ls -la ./game_assets/` confirms the target is empty.
