@@ -72,15 +72,32 @@ jobs:
             dist/dinput8_debug.dll
             dist/*.zip
           body: |
-            # Rayman Legends Retold Ultrawide Fix ${{ github.ref_name }}.
+            ## Changelog
+            * <EDIT HERE>
+
+            ## Soft lock on wider than 16:9 aspect ratio
+
+            The game is coded in a way that falls apart if certain elements are seen by camera too soon. So far "**Breathing Fire**" dragon boss fight is the only known broken level.
+
+            Please **open an issue** if you have something like that on any level and it persists after restarting the affected sequence.
+
+            ### Symptom
+            Wrong cinematic plays. Black screen with game audio working follows. The only way out is closing the game (Alt+F4)
+
+            ### The workaround
+
+            Mod detects first dragon boss cinematic and goes 16:9 as soon as it ends. Then it detects next safe cinematic and resumes ultrawide operation. It's not the best tradeoff but anything else only covered the issue and it resurfaced if the level was tested enough times.
+
+            ### The backup
+
+            Pressing F9 toggles 16:9/ultrawide. This is cleared on level loads for technical reasons but you can always press F9 again. If you have a broken sequence switch to 16:9 and see if this is a fix. If yes then again please let me know.
 
             ## Limitations
-            * only Steam version supported
-            * tested mostly in 32:9 but coded to support 21:9
-            * pillarboxing is fixed but prompt scaling is manual case by case work. Please let me know if you see a prompt that is too big or stretched.
+            * only Steam version was tested. Other builds may work but this is not guaranteed. If something is not working check the `dinput8_log.txt` for hook install errors and let me know.
+            * tested mostly in 32:9 but coded to support 21:9. Spot checked in 21:9 with no huge problems found.
+            * pillarboxing is fixed but prompt scaling is manual case by case work. At this point most of the prompts should look ok but I haven't seen the whole game yet. Please let me know if you see a prompt that is too big or stretched.
             * offline play only. Using modded game client can get you banned in online play. You have been warned.
-            
-            ## Install
-            
-            Copy dinput8.dll next to the game .exe
 
+            ## Install
+
+            Copy dinput8.dll next to the game .exe
