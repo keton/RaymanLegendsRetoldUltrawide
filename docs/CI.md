@@ -128,11 +128,13 @@ python3 tools/generate_golden_metadata.py --assets ./game_assets
 python3 tests/test_rules_golden.py --assets ./game_assets
 ```
 
-A changed page fails with `unsupported page`; regenerate the metadata and
-review the new hashes/offsets. The metadata contains only hashes and offsets,
-no page bytes. Without an extracted tree the test prints `SKIP` and exits 0,
-so public CI never needs game data. CTest registers it as `rule_golden`; it
-runs locally when `./game_assets` exists and skips otherwise.
+A changed page is reported as a note; rules whose gates still match are
+counted normally, and rules that lost their match fail. Regenerate rules and
+metadata from the new assets, then review the new hashes/offsets. The metadata
+contains only hashes and offsets, no page bytes. Without an extracted tree the
+test prints `SKIP` and exits 0, so public CI never needs game data. CTest
+registers it as `rule_golden`; it runs locally when `./game_assets` exists and
+skips otherwise.
 
 The matching golden test proves a rule still hits its page, not that it changes
 the intended field. `tests/test_rules_semantic.py` reads each rule's widget and
