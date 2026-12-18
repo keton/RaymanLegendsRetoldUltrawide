@@ -26,6 +26,13 @@ DEFAULT_METADATA = TESTS / "data" / "golden"
 PAGE_SIZE = 65536
 
 
+def paint(text: str, code: str) -> str:
+    return f"\033[{code}m{text}\033[0m" if sys.stdout.isatty() else text
+
+
+GREEN, RED, WHITE, DIM = "32", "31", "97", "90"
+
+
 def load_json(path: Path):
     try:
         return json.loads(path.read_text(encoding="utf-8"))
@@ -40,13 +47,13 @@ def page_for_metadata(metadata: dict, assets: Path):
     if not asset_path.is_file() and (assets / "assets" / asset_rel).is_file():
         asset_path = assets / "assets" / asset_rel
     if not asset_path.is_file():
-        raise SystemExit(f"error: asset not found: {asset_path}")
+        return None, None, f"asset not found: {asset_path}"
     data = asset_path.read_bytes()
     start = chunk * PAGE_SIZE
     page = data[start : start + PAGE_SIZE]
     if not page:
-        raise SystemExit(f"error: {asset_path} has no chunk {chunk}")
-    return page, f"{asset_path} (chunk {chunk})"
+        return None, None, f"{asset_path} has no chunk {chunk}"
+    return page, f"{asset_path} (chunk {chunk})", None
 
 
 def main() -> int:
@@ -97,7 +104,7 @@ def main() -> int:
         key = (str(meta["asset"]), int(meta["chunk"]))
         groups.setdefault(key, []).append(name)
 
-    failures = 0
+    failures = []
     for (asset_rel, chunk), names in sorted(groups.items()):
         group_meta = [metadata[name] for name in names]
         page_size = {int(meta["page"]["size"]) for meta in group_meta}
@@ -110,18 +117,30 @@ def main() -> int:
             )
             return 2
 
-        page, page_source = page_for_metadata(group_meta[0], assets)
-        print(f"page: {page_source}")
+        page, page_source, error = page_for_metadata(group_meta[0], assets)
+        if error:
+            print(paint(f"page: {asset_rel} (chunk {chunk}) [{error}]", DIM))
+            for name in sorted(names):
+                meta = metadata[name]
+                failures.append(
+                    (
+                        name,
+                        f"page={meta['page']['size']},{meta['offset']} ({error})",
+                    )
+                )
+            continue
         expected_size = page_size.pop()
         expected_hash = page_hashes.pop()
+        expected_patched = patched_hashes.pop()
         actual_hash = hashlib.sha256(page).hexdigest()
-        if len(page) != expected_size or actual_hash != expected_hash:
-            print(
-                f"unsupported page: size={len(page)} sha256={actual_hash}\n"
-                f"expected:        size={expected_size} sha256={expected_hash}",
-                file=sys.stderr,
+        page_changed = len(page) != expected_size or actual_hash != expected_hash
+        note = ""
+        if page_changed:
+            note = (
+                f" [asset changed since metadata: size={len(page)} sha256={actual_hash},"
+                f" expected size={expected_size} sha256={expected_hash}]"
             )
-            return 1
+        print(f"page: {page_source}{paint(note, DIM)}")
 
         ordered = sorted(names)
         specs = []
@@ -134,34 +153,60 @@ def main() -> int:
             meta = metadata[name]
             result = observed[name]
             hits, offset = result.hits, result.offset
-            print(f"  {name}: hits={hits} offset={offset}")
             # Do not trust the committed metadata for the match itself: a rule
             # whose full find changed must fail even if metadata says hits=0.
+            reasons = []
             if hits < 1:
-                print(f"    rule did not match its page", file=sys.stderr)
-                failures += 1
+                reasons.append("no match")
             elif result.page_len and offset != result.page_off:
-                print(
-                    f"    first hit at {offset}, not the rule's page offset {result.page_off}",
-                    file=sys.stderr,
+                reasons.append(
+                    f"first hit at {offset}, not page offset {result.page_off}"
                 )
-                failures += 1
             if hits != int(meta["hits"]) or offset != int(meta["offset"]):
-                print(
-                    f"    expected hits={meta['hits']} offset={meta['offset']}",
-                    file=sys.stderr,
+                reasons.append(f"expected hits={meta['hits']} offset={meta['offset']}")
+            status = (
+                paint("FAIL", RED) if reasons else paint("PASS", GREEN)
+            )
+            line = (
+                f"  {status} {paint(name, WHITE)} "
+                f"{paint(f'hits={hits} offset={offset}', DIM)}"
+            )
+            if reasons:
+                line += paint(": " + "; ".join(reasons), DIM)
+            print(line)
+            if reasons:
+                failures.append(
+                    (
+                        name,
+                        f"page={meta['page']['size']},{meta['offset']} "
+                        f"({'; '.join(reasons)})",
+                    )
                 )
-                failures += 1
 
-        expected_patched = patched_hashes.pop()
         actual_patched = hashlib.sha256(patched).hexdigest()
-        print(f"  patched sha256: {actual_patched}")
         if actual_patched != expected_patched:
-            print(f"    expected {expected_patched}", file=sys.stderr)
-            failures += 1
+            if page_changed:
+                print(
+                    paint(
+                        f"  note: patched sha256 {actual_patched} (page changed)",
+                        DIM,
+                    )
+                )
+            else:
+                print(
+                    f"  {paint('FAIL', RED)} patched sha256="
+                    f"{paint(actual_patched, DIM)}, "
+                    f"expected {paint(expected_patched, DIM)}"
+                )
+                failures.append(
+                    (f"{asset_rel} chunk {chunk}", "patched sha256 mismatch")
+                )
 
     if failures:
-        print(f"FAILED: {failures} mismatch(es)", file=sys.stderr)
+        print(paint("Unmatched rules:", WHITE))
+        for name, detail in failures:
+            print(f"  {paint(name, WHITE)} {paint(detail, DIM)}")
+        print(paint(f"FAILED: {len(failures)} mismatch(es)", RED))
         return 1
     print("OK: real-page golden")
     return 0

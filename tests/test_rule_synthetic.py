@@ -218,7 +218,11 @@ def check_golden() -> None:
             result.returncode == 1,
             f"golden changed asset: expected rc=1, got {result.returncode}",
         )
-        check("unsupported page" in result.stderr, "golden changed asset: missing hash error")
+        check(
+            "asset changed since metadata" in result.stdout,
+            "golden changed asset: missing hash note",
+        )
+        check("FAIL swap" in result.stdout, "golden changed asset: missing rule failure")
 
         (assets / "a.bin").write_bytes(bytes(PAGE_SIZE) + page)
         (metadata / "swap.json").unlink()
@@ -254,7 +258,7 @@ def check_golden() -> None:
             f"golden blessed no-match: expected rc=1, got {result.returncode}",
         )
         check(
-            "did not match" in result.stderr,
+            "FAIL swap hits=0 offset=-1: no match" in result.stdout,
             "golden blessed no-match: missing diagnostic",
         )
 
