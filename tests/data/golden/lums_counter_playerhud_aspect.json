@@ -1,12 +1,12 @@
 {
   "rule": "lums_counter_playerhud_aspect",
   "asset": "steambot/baked/phoenix/assets/4c86c048-0c75-42e7-af34-a7a5781a7174.pnxgamedata",
-  "chunk": 2,
+  "chunk": 3,
   "page": {
-    "size": 61397,
-    "sha256": "67608bd1c8891f08e560b77f901bef0461a46079e8c389f2476a20dd7db72d06"
+    "size": 10750,
+    "sha256": "c695155783ca5ecf6599c31cfdc1f1fb216cacd7f449f68903c55c94adf9a03c"
   },
   "hits": 1,
-  "offset": 54403,
-  "patched_sha256": "a974ddac8d733607ce7dddcea88d4f1bb454e9d7d5889930b42454159487cbcb"
+  "offset": 3370,
+  "patched_sha256": "e9fc9ad871fea9bcf55a8e54268146547701768c1f29caec31d9a4a08a25bf7c"
 }
