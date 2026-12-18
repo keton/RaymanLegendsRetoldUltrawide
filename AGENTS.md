@@ -51,3 +51,9 @@ Avoid scanning all windows on desktop. Scan for all windows per process till you
 * `./game_assets` and `./game_data` are symlinks. Standard search tools (`rg`, `fd`, `find`, `grep`) skip symlinks by default and will falsely report that `./game_assets` is empty or missing.
   * Always include a trailing slash (`./game_assets/`) or pass the follow-symlinks flag (`rg -L`, `fd -L`, `find -L`).
   * Never assume assets are missing unless `ls -la ./game_assets/` confirms the target is empty.
+* rules in `patches/*.rule` match mostly against assets in 'Phoenix' format (magic starting with `PHX`). 
+  
+  Some of Phoenix assets are dual format: JSON and binary serialized data. 
+  JSON is editor only and can be used by us as an oracle to figure out what asset is. Rules this project uses need to alter binary serialized data part of the asset. 
+  
+  **Retail game builds (what we have) ignore JSON**. Before working with those assets read `docs/phoenix_format.md` and `docs/rule_workflow.md`.

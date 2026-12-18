@@ -275,6 +275,81 @@ Height. The generic prompt keeps `AspectRatio_Width` because changing it broke
 the dragon-boss sequence. The earlier 40-byte form at values offsets `0x5ee`,
 `0x704`, and `0x811` changed Scale.
 
+## Fixing rules after a game update
+
+A game update usually grows the SDPX JSON payload, which shifts the baked
+`PHX*` tail inside the asset. Widget bytes often stay identical, but every
+downstream `page=<len>,<off>` gate and golden metadata entry becomes stale.
+Do not edit rule offsets by hand; regenerate from the new asset.
+
+1. Re-extract the new game assets into `./game_assets` with the Galanthus
+   fork described in `file_formats.md`. Optionally keep the previous
+   extraction beside it for comparison.
+2. Run the local golden test:
+
+   ```
+   python3 tests/test_rules_golden.py --assets ./game_assets
+   ```
+
+   It reports `PASS`/`FAIL` for every rule and lists all unmatched rules at the
+   end. A `[asset changed since metadata]` note means the page hash moved;
+   rules whose gates still match pass and need no edit, while rules whose page
+   length or offset moved fail with `no match`.
+3. For each failed rule, read its header comment (`Widget [Class]`,
+   `# aspect_ratio: old -> new` or `# scale ...`) and the asset/chunk in
+   `tests/data/golden/<rule>.json`. Inspect the new asset:
+
+   ```
+   python3 tools/phoenix_graph.py list <asset>
+   python3 tools/phoenix_graph.py dump <asset> -o /tmp/model.json
+   ```
+
+   `dump` gives `record_offset`; absolute SDPX offset is
+   `20 + jsonSize + record_offset`, chunk is `offset // 65536`, page offset is
+   `offset % 65536`. A changed chunk number means the tail crossed a 64 KiB
+   boundary (common when the JSON grew). If the asset page changed but the
+   widget's find bytes still appear once at a new offset, the update only
+   shifted the tail. If the widget's serialized values changed, the rule's
+   `find`/`replace` need regenerating too.
+4. Regenerate the rule with the same widget and documented field value:
+
+   ```
+   python3 tools/phoenix_graph.py rule <asset> \
+     --widget <WidgetName> --aspect-ratio Smallest \
+     -o patches/<rule_name>.rule
+   ```
+
+   Use the header's field and new value (for example `--aspect-ratio Smallest`
+   for `None -> Smallest`, or `--scale ...`). The command emits the anchor,
+   updated `find`/`replace`, header page comment, and `page=` gate, and
+   refuses non-unique or page-crossing anchors.
+5. Regenerate golden metadata for the whole tree:
+
+   ```
+   python3 tools/generate_golden_metadata.py --assets ./game_assets
+   ```
+
+   It rewrites asset/chunk/page hash/offset/patched hash entries, writing only
+   metadata files for confirmed single matches. Commit the updated `.rule`
+   files and matching `tests/data/golden/*.json` together.
+6. Verify and play-test:
+
+   ```
+   python3 tests/test_rules_golden.py --assets ./game_assets
+   python3 tests/test_rules_semantic.py --assets ./game_assets
+   ./build.sh
+   ```
+
+   Golden must report `OK: real-page golden`; semantic must confirm every
+   documented field changed. If the golden report format or diagnostics
+   changed, update the synthetic golden cases in `tests/test_rule_synthetic.py`
+   as well.
+
+Title update v2 was fixed this way: all six failing rules had identical
+`find`/`replace` bytes and only stale page gates. The shop and Kung Foot assets
+shifted within their chunk; the Lums counter asset's JSON grew enough to push
+its tail from chunk 2 into chunk 3.
+
 ## Limits to keep in mind
 
 - Same-length edits only; changing a name, string, or array length shifts every
