@@ -63,9 +63,11 @@ RIP-relative operands, so no hand-written trampoline or code cave is needed.
 
 There is one aspect flag: forced stock (16:9) or the ultrawide fix. F9 flips
 that same flag the cinematic detection uses, and the four hooks read it every
-camera update, so the switch is immediate. Asset rules are unaffected. The
-keyboard hook sees every application, so it only acts while the game window is
-foreground; F9 elsewhere is ignored.
+camera update, so the switch is immediate. Asset rules are unaffected. F9 is
+registered as a system hotkey and only acts while the game window is
+foreground; F9 elsewhere is ignored. If registration fails, the log records
+`F9 hotkey registration failed err=N`. Debug builds also log the registration
+result and each `F9 WM_HOTKEY` receipt.
 
 ```
 aspect fix: forced 16:9 by F9

@@ -21,6 +21,10 @@
 #include <math.h>
 #include <utility>
 
+#ifndef DEBUG_BUILD
+#define DEBUG_BUILD 0
+#endif
+
 static volatile long g_aspect_installing;
 static int g_aspect_installed;
 static int g_aspect_attempts;
@@ -97,41 +101,78 @@ static float screen_aspect(void) {
     return g_screen_aspect.load(std::memory_order_relaxed);
 }
 
-// F9 toggles the aspect fix. A low-level keyboard hook is used instead of
-// polling GetAsyncKeyState so the game threads do no per-frame key work; the
-// hook runs on its own message-pumping thread. The hook sees F9 from every
-// application, so it only acts while the game window is foreground. Only the
-// hook thread touches g_f9_down, which debounces auto-repeat.
-static int g_f9_down;
+// F9 toggles the aspect fix. RegisterHotKey needs no global hook chain and
+// suppresses auto-repeat; the toggle thread only pumps WM_HOTKEY.
+#define TOGGLE_HOTKEY_ID 0x5247
+#ifndef MOD_NOREPEAT
+#define MOD_NOREPEAT 0x4000
+#endif
 
-static LRESULT CALLBACK toggle_keyboard_proc(int code, WPARAM wparam, LPARAM lparam) {
-    if (code == HC_ACTION && wparam == WM_KEYUP) {
-        if (((const KBDLLHOOKSTRUCT*)lparam)->vkCode == VK_F9) g_f9_down = 0;
-    } else if (code == HC_ACTION && wparam == WM_KEYDOWN && !g_f9_down) {
-        if (((const KBDLLHOOKSTRUCT*)lparam)->vkCode == VK_F9) {
-            g_f9_down = 1;
-            // Ignore F9 in other applications; the cache is 0 until the game
-            // renders, so F9 does nothing before the game window exists.
-            if (GetForegroundWindow() != g_game_window.load(std::memory_order_relaxed))
-                return CallNextHookEx(0, code, wparam, lparam);
-            // F9 flips the same flag the cinematic detection uses.
-            int stock = cinematic_toggle_stock();
-            log_line(stock
-                ? "aspect fix: forced 16:9 by F9"
-                : "aspect fix: ultrawide by F9");
-        }
-    }
-    return CallNextHookEx(0, code, wparam, lparam);
+static int foreground_is_game(void) {
+    HWND foreground = GetForegroundWindow();
+    if (!foreground) return 0;
+    DWORD pid = 0;
+    GetWindowThreadProcessId(foreground, &pid);
+    return pid == GetCurrentProcessId();
+}
+
+#if DEBUG_BUILD
+static void log_f9_state(const char* what, int foreground_ok) {
+    char line[192]; char* out = line;
+    out = append_str(out, "aspect fix: F9 "); out = append_str(out, what);
+    out = append_str(out, " fg=0x"); out = append_hex(out, (ULONGLONG)(ULONG_PTR)GetForegroundWindow());
+    out = append_str(out, " cached=0x"); out = append_hex(out, (ULONGLONG)(ULONG_PTR)g_game_window.load(std::memory_order_relaxed));
+    out = append_str(out, " fg_match="); out = append_dec(out, (ULONGLONG)foreground_ok);
+    *out++ = '\r'; *out++ = '\n';
+    write_log(line, (DWORD)(out - line));
+}
+#endif
+
+static void toggle_aspect(void) {
+    // F9 flips the same flag the cinematic detection uses.
+    int stock = cinematic_toggle_stock();
+    log_line(stock
+        ? "aspect fix: forced 16:9 by F9"
+        : "aspect fix: ultrawide by F9");
 }
 
 static DWORD WINAPI toggle_thread(void*) {
-    HHOOK hook = SetWindowsHookExW(WH_KEYBOARD_LL, toggle_keyboard_proc, 0, 0);
-    if (!hook) {
-        log_line("aspect fix: F9 toggle not installed: keyboard hook failed");
+    // WM_HOTKEY is delivered as a message to the installing thread, so create
+    // its message queue first.
+    MSG msg;
+    PeekMessageW(&msg, 0, 0, 0, PM_NOREMOVE);
+#if DEBUG_BUILD
+    log_line("aspect fix: F9 toggle thread started");
+#endif
+    if (!RegisterHotKey(0, TOGGLE_HOTKEY_ID, MOD_NOREPEAT, VK_F9)) {
+        DWORD err = GetLastError();
+        char line[128]; char* out = line;
+        out = append_str(out, "aspect fix: F9 hotkey registration failed err="); out = append_dec(out, err);
+        *out++ = '\r'; *out++ = '\n';
+        write_log(line, (DWORD)(out - line));
         return 0;
     }
-    MSG msg;
-    while (GetMessageW(&msg, 0, 0, 0) > 0) { }
+#if DEBUG_BUILD
+    log_line("aspect fix: F9 RegisterHotKey ok");
+#endif
+    while (GetMessageW(&msg, 0, 0, 0) > 0) {
+        if (msg.message == WM_HOTKEY && msg.wParam == TOGGLE_HOTKEY_ID) {
+            int foreground_ok = foreground_is_game();
+#if DEBUG_BUILD
+            log_f9_state("WM_HOTKEY", foreground_ok);
+#endif
+            if (foreground_ok) {
+                toggle_aspect();
+            } else {
+#if DEBUG_BUILD
+                log_f9_state("WM_HOTKEY ignored: not game foreground", 0);
+#endif
+            }
+        }
+    }
+#if DEBUG_BUILD
+    log_line("aspect fix: F9 toggle thread message loop ended");
+#endif
     return 0;
 }
 
